@@ -17,6 +17,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { BedtimeOverlay } from '@/components/bedtime-overlay';
+import { SplashIntroOverlay } from '@/components/splash-intro-overlay';
 import { ensureLocalDatabaseReady } from '@/db/sqlite';
 import { initializeAnonymousPurchases } from '@/services/purchases';
 import { useAppStore } from '@/store/useAppStore';
@@ -31,6 +32,7 @@ export default function RootLayout() {
   const systemReducedMotion = useReducedMotion();
   const theme = getThemePalette(calmFocusMode);
   const [dbReady, setDbReady] = useState(false);
+  const [showSplashIntro, setShowSplashIntro] = useState(true);
 
   const [fontsLoaded, fontError] = useFonts({
     Fredoka_600SemiBold,
@@ -98,16 +100,25 @@ export default function RootLayout() {
         <Stack.Screen name="game/sort-match" />
         <Stack.Screen name="game/tracing" />
         <Stack.Screen name="game/storybook" />
+        <Stack.Screen name="game/rhyme-recital" />
+        <Stack.Screen name="game/visual-logic" />
+        <Stack.Screen name="game/picture-jigsaw" />
+        <Stack.Screen name="game/image-flashcard" />
+        <Stack.Screen name="game/word-flashcard" />
         <Stack.Screen name="game/victory" />
         <Stack.Screen name="game/co-play" />
         <Stack.Screen name="settings/bilingual" />
         <Stack.Screen name="settings/calm-focus" />
         <Stack.Screen name="parent/dashboard" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="parent/offline-status" />
         <Stack.Screen name="parent/share-hub" />
         <Stack.Screen name="parent/consent" />
         <Stack.Screen name="+not-found" />
       </Stack>
       <BedtimeOverlay />
+      {showSplashIntro ? (
+        <SplashIntroOverlay onFinish={() => setShowSplashIntro(false)} />
+      ) : null}
     </GestureHandlerRootView>
   );
 }

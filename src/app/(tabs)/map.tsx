@@ -24,9 +24,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/app-icon';
 import { AvatarBadge } from '@/components/avatar-badge';
 import { ClayButton } from '@/components/clay-button';
-import { ConfettiBurst } from '@/components/confetti-burst';
+import { GentleCelebrationOverlay } from '@/components/gentle-celebration-overlay';
+import { OfflineModeBanner } from '@/components/gentle-system-banner';
 import { ParentalGate } from '@/components/parental-gate';
 import { SpeakerButton } from '@/components/speaker-button';
+import {
+  getBuddySpec,
+  getTrailBuddyForDomain,
+  type BuddyId,
+} from '@/constants/buddies';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
 import { getMasteryRecords } from '@/db/sqlite';
 import { selectDueSkills } from '@/engine/srsEngine';
@@ -38,7 +44,6 @@ import {
   getStepDomain,
   type WorldThemeId,
 } from '@/engine/worldTrail';
-import { getKidsAdStatus } from '@/services/ads';
 import { speakPrompt, stopSpeech } from '@/services/audio';
 import {
   EPHEMERAL_CHILD_ID,
@@ -57,22 +62,48 @@ import {
 } from '@/theme/tokens';
 import { WORLD_THEMES, getWorldTheme } from '@/theme/worldThemes';
 
-const ROW_HEIGHT = 112;
-const CURVE_AMPLITUDE = 84;
+const ROW_HEIGHT = 128;
+const CURVE_AMPLITUDE = 78;
+
+type ActiveCelebration = {
+  title: string;
+  message: string;
+  starsEarned: number;
+  stickerName: string;
+  buddyId: BuddyId;
+};
 
 /**
- * Infinite Windowed Winding Step Map:
- * - Virtualized FlatList (fixed getItemLayout) winding S-curve trail 1, 2, 3...
- * - Safe Zone reward settlements every 10th step (1..100), expanding to 15 (101..250) and 25 (251+)
- * - Switchable Cowboy Canyon / Whispering Forest themes persisted in MMKV (soundscape muted in Calm Mode)
- * - Jiggy hops forward on currentStep when returning from a cleared puzzle
- * - Parent-only settings (Dashboard & Bilingual Switcher) stay behind ParentalGate
+ * Activity registry keeping Phase 1 quick actions active and reserving clean slots
+ * for Phase 2 & 3 pillars (never renders dead/coming-soon buttons).
+ */
+export const WONDER_ACTIVITY_SLOTS = [
+  { id: 'tracing', label: 'Trace', icon: 'brush', variant: 'sky', route: '/game/tracing', active: true },
+  { id: 'storybook', label: 'Stories', icon: 'book', variant: 'surface', route: '/game/storybook', active: true },
+  { id: 'rhymes', label: 'Rhymes', icon: 'music', variant: 'magic', route: '/game/rhyme-recital', active: true },
+  { id: 'co-play', label: 'Co-Play', icon: 'family', variant: 'play', route: '/game/co-play', active: true },
+  { id: 'visual-logic', label: 'Logic', icon: 'psychology', variant: 'primary', route: '/game/visual-logic', active: true },
+  { id: 'picture-jigsaw', label: 'Jigsaw', icon: 'puzzle', variant: 'success', route: '/game/picture-jigsaw', active: true },
+  { id: 'image-flashcard', label: 'Flashcards', icon: 'shapes', variant: 'sky', route: '/game/image-flashcard', active: true },
+  { id: 'word-flashcard', label: 'Spell', icon: 'globe', variant: 'magic', route: '/game/word-flashcard', active: true },
+] as const;
+
+/**
+ * Infinite Windowed Winding Wonder Trail Hub:
+ * - Virtualized FlatList S-curve trail (1, 2, 3...) with Safe Zones every 10 / 15 / 25 steps
+ * - Tactile circular 3D stepping stones (88x88, 8px clay lip, 3-star mastery dots)
+ * - Kid-safe EN | ಕನ್ನಡ quick-toggle pill in top HUD (purely switches content language)
+ * - Rotates CHARACTER_BIBLE.md buddies along the trail (Hoppy, Coco, Rexy, Pip, Gaju, Ollie)
+ * - Safe Zone reward claims open Stitch 23 GentleCelebrationOverlay
+ * - 100% ad-free & offline-first
  */
 export default function AdventureWorldMapScreen() {
   const insets = useSafeAreaInsets();
   const calmFocusMode = useAppStore((s) => s.calmFocusMode);
   const dyslexiaSpacing = useAppStore((s) => s.dyslexiaSpacing);
   const soundEnabled = useAppStore((s) => s.soundEnabled);
+  const languageMode = useAppStore((s) => s.languageMode);
+  const setLanguageMode = useAppStore((s) => s.setLanguageMode);
   const activeChildId = useAppStore((s) => s.activeChildId);
   const activeChildAvatar = useAppStore((s) => s.activeChildAvatar);
   const activeChildNickname = useAppStore((s) => s.activeChildNickname);
@@ -84,14 +115,13 @@ export default function AdventureWorldMapScreen() {
   const systemReduced = useReducedMotion();
   const theme = getThemePalette(calmFocusMode);
   const world = getWorldTheme(selectedWorldTheme);
-  const adsSupported = getKidsAdStatus().supported;
 
   const [dueCount, setDueCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [gateOpen, setGateOpen] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
-  const [confettiStep, setConfettiStep] = useState<number | null>(null);
+  const [celebration, setCelebration] = useState<ActiveCelebration | null>(null);
 
   const listRef = useRef<FlatList<number>>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,7 +170,6 @@ export default function AdventureWorldMapScreen() {
     }, [activeChildId, saveLocalProgress]),
   );
 
-  // Animate Jiggy hopping gently whenever the child advances to a new step.
   useEffect(() => {
     if (calmFocusMode || systemReduced) {
       cancelAnimation(hopY);
@@ -149,8 +178,8 @@ export default function AdventureWorldMapScreen() {
     }
     hopY.set(
       withSequence(
-        withTiming(-16, { duration: 160 }),
-        withSpring(0, { duration: 320, dampingRatio: 0.62 }),
+        withTiming(-14, { duration: 150 }),
+        withSpring(0, { duration: 300, dampingRatio: 0.65 }),
       ),
     );
     return () => cancelAnimation(hopY);
@@ -169,10 +198,13 @@ export default function AdventureWorldMapScreen() {
   const showBanner = (msg: string) => {
     if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     setBanner(msg);
-    bannerTimerRef.current = setTimeout(() => {
-      setBanner(null);
-      setConfettiStep(null);
-    }, 2800);
+    bannerTimerRef.current = setTimeout(() => setBanner(null), 2600);
+  };
+
+  const handleToggleLanguage = () => {
+    const next = languageMode === 'en' ? 'bilingual' : 'en';
+    setLanguageMode(next);
+    showBanner(next === 'en' ? 'Switched to English' : 'EN + ಕನ್ನಡ Bilingual active!');
   };
 
   const handleSwitchWorld = (next: WorldThemeId) => {
@@ -205,8 +237,13 @@ export default function AdventureWorldMapScreen() {
     if (!info) return;
     const ok = claimSafeZone(step, info.rewardStars, info.stickerName);
     if (ok) {
-      setConfettiStep(step);
-      showBanner(`${info.title} Unlocked! +${info.rewardStars} ★ & ${info.stickerName}!`);
+      setCelebration({
+        title: `${info.title}!`,
+        message: `You reached Step ${step} and earned ${info.rewardStars} Wonder Stars!`,
+        starsEarned: info.rewardStars,
+        stickerName: info.stickerName,
+        buddyId: info.tier === 'town' ? 'surya' : 'ollie',
+      });
     } else if (step > currentStep) {
       showBanner(`Reach Step ${step} to open ${info.title}!`);
     } else {
@@ -218,6 +255,8 @@ export default function AdventureWorldMapScreen() {
   const questsDoneCount = (['math-jungle', 'feed-berry', 'memory-boost'] as const).filter(
     (k) => progress.questDone[k],
   ).length;
+  const gajuSpec = getBuddySpec('gaju');
+  const isKannadaActive = languageMode !== 'en';
 
   const renderStep: ListRenderItem<number> = ({ item: step }) => {
     const completed = completedSteps.includes(step);
@@ -226,9 +265,11 @@ export default function AdventureWorldMapScreen() {
     const safeInfo = getSafeZoneInfo(step, selectedWorldTheme);
     const offsetX = Math.round(getStepCurveOffset(step) * CURVE_AMPLITUDE);
     const domain = getStepDomain(step, progress.superpowerFocus);
+    const trailBuddy = getTrailBuddyForDomain(domain);
     const claimed = claimedSafeZones.includes(step);
 
     if (safeInfo) {
+      const milestoneBuddy = getBuddySpec(safeInfo.tier === 'town' ? 'surya' : 'ollie');
       return (
         <View style={styles.stepRow}>
           <Pressable
@@ -244,7 +285,6 @@ export default function AdventureWorldMapScreen() {
               },
             ]}
           >
-            <ConfettiBurst active={confettiStep === step} />
             <View
               style={[
                 styles.safeIcon,
@@ -253,12 +293,17 @@ export default function AdventureWorldMapScreen() {
             >
               <AppIcon
                 name={claimed ? 'verified' : safeInfo.tier === 'town' ? 'trophy' : 'egg'}
-                size={24}
-                color="#FFFFFF"
+                size={26}
+                color={theme.onAccent}
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[typography.labelMd, { color: claimed ? theme.successSoftText : world.safeZoneText }]}>
+              <Text
+                style={[
+                  typography.labelMd,
+                  { color: claimed ? theme.successSoftText : world.safeZoneText },
+                ]}
+              >
                 Step {step} · {safeInfo.title}
               </Text>
               <Text style={[typography.caption, { color: theme.textMuted }]}>
@@ -269,15 +314,21 @@ export default function AdventureWorldMapScreen() {
                     : `Tap to open! +${safeInfo.rewardStars}★`}
               </Text>
             </View>
-            {isCurrent ? (
-              <Animated.View style={[styles.inlineFox, hopStyle]}>
-                <Image
-                  source={STITCH_IMAGES.jiggyHappy}
-                  style={{ width: '100%', height: '100%' }}
-                  contentFit="cover"
-                />
-              </Animated.View>
-            ) : null}
+            <View
+              style={[
+                styles.milestoneBuddy,
+                {
+                  borderColor: theme.surface,
+                  backgroundColor: milestoneBuddy.accentBg(theme),
+                },
+              ]}
+            >
+              <Image
+                source={STITCH_IMAGES[milestoneBuddy.stickerKey]}
+                style={styles.fillImg}
+                contentFit="cover"
+              />
+            </View>
           </Pressable>
         </View>
       );
@@ -296,9 +347,14 @@ export default function AdventureWorldMapScreen() {
                 ? 'Shapes'
                 : 'Count';
 
+    const showCompanion = isCurrent || step % 3 === 1;
+    const companionImg = isCurrent
+      ? STITCH_IMAGES.jiggyHappy
+      : STITCH_IMAGES[trailBuddy.stickerKey];
+    const companionLabel = isCurrent ? 'Jiggy' : trailBuddy.name;
+
     return (
       <View style={styles.stepRow}>
-        {/* Winding trail connector dot behind node */}
         <View
           style={[
             styles.trailConnector,
@@ -310,57 +366,109 @@ export default function AdventureWorldMapScreen() {
         />
 
         <View style={[styles.nodeCluster, { transform: [{ translateX: offsetX }] }]}>
-          {isCurrent ? (
-            <Animated.View style={[styles.currentFoxBadge, hopStyle]}>
-              <Image
-                source={STITCH_IMAGES.jiggyHappy}
-                style={{ width: '100%', height: '100%' }}
-                contentFit="cover"
-              />
+          {showCompanion && offsetX >= 0 ? (
+            <Animated.View
+              style={[
+                styles.companionBadge,
+                isCurrent ? hopStyle : undefined,
+                {
+                  borderColor: theme.surface,
+                  backgroundColor: isCurrent ? theme.playSoft : trailBuddy.accentBg(theme),
+                },
+              ]}
+              accessible
+              accessibilityLabel={`${companionLabel} on step ${step}`}
+            >
+              <Image source={companionImg} style={styles.fillImg} contentFit="cover" />
             </Animated.View>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Step ${step}, ${domainLabel}${completed ? ', completed' : locked ? ', locked' : ', current step'}`}
-            onPress={() => handlePressStep(step)}
+          <View
             style={[
-              styles.stepNode,
-              {
-                backgroundColor: completed
-                  ? world.nodeCompleted
-                  : isCurrent
-                    ? world.nodeCurrent
-                    : theme.surface,
-                borderColor: completed
-                  ? world.nodeCompletedLip
-                  : isCurrent
-                    ? world.nodeCurrentLip
-                    : theme.borderSubtle,
-                opacity: locked ? 0.68 : 1,
-                boxShadow: calmFocusMode || locked ? undefined : clay.buttonShadow,
+              styles.nodeHalo,
+              isCurrent && {
+                borderColor: theme.primary,
+                backgroundColor: theme.primarySoft,
               },
             ]}
           >
-            <Text
-              style={[
-                styles.stepNum,
-                { color: locked ? theme.textMuted : '#1E293B' },
+            <Pressable
+              testID={`trail-node-${step}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Step ${step}, ${domainLabel}${completed ? ', completed' : locked ? ', locked' : ', current step'}`}
+              onPress={() => handlePressStep(step)}
+              style={({ pressed }) => [
+                styles.stepNode,
+                {
+                  backgroundColor: completed
+                    ? world.nodeCompleted
+                    : isCurrent
+                      ? world.nodeCurrent
+                      : theme.surface,
+                  borderColor: completed
+                    ? world.nodeCompletedLip
+                    : isCurrent
+                      ? world.nodeCurrentLip
+                      : theme.borderSubtle,
+                  borderBottomWidth: pressed && !locked ? 3 : clay.lipDepthTrail,
+                  transform: [{ translateY: pressed && !locked ? 3 : 0 }],
+                  opacity: locked ? 0.68 : 1,
+                  boxShadow: calmFocusMode || locked ? undefined : clay.buttonShadow,
+                },
               ]}
             >
-              {step}
-            </Text>
-            <View style={styles.stepTag}>
-              <AppIcon
-                name={completed ? 'check' : locked ? 'lock' : 'play'}
-                size={12}
-                color={locked ? theme.textMuted : '#1E293B'}
-              />
-              <Text style={[styles.stepDomainTxt, { color: locked ? theme.textMuted : '#1E293B' }]}>
+              <Text
+                style={[
+                  styles.stepNum,
+                  { color: locked ? theme.textMuted : theme.text },
+                ]}
+              >
+                {step}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.stepDomainTxt,
+                  { color: locked ? theme.textMuted : theme.text },
+                ]}
+              >
                 {domainLabel}
               </Text>
-            </View>
-          </Pressable>
+              <View style={styles.starsDots}>
+                {[0, 1, 2].map((idx) => (
+                  <AppIcon
+                    key={idx}
+                    name={locked && idx === 1 ? 'lock' : 'star'}
+                    size={11}
+                    color={
+                      completed
+                        ? theme.primaryTextOnLight
+                        : isCurrent && idx === 1
+                          ? theme.text
+                          : theme.borderSubtle
+                    }
+                  />
+                ))}
+              </View>
+            </Pressable>
+          </View>
+
+          {showCompanion && offsetX < 0 ? (
+            <Animated.View
+              style={[
+                styles.companionBadge,
+                isCurrent ? hopStyle : undefined,
+                {
+                  borderColor: theme.surface,
+                  backgroundColor: isCurrent ? theme.playSoft : trailBuddy.accentBg(theme),
+                },
+              ]}
+              accessible
+              accessibilityLabel={`${companionLabel} on step ${step}`}
+            >
+              <Image source={companionImg} style={styles.fillImg} contentFit="cover" />
+            </Animated.View>
+          ) : null}
         </View>
       </View>
     );
@@ -378,13 +486,23 @@ export default function AdventureWorldMapScreen() {
       ) : null}
 
       {dbError ? (
-        <View style={[styles.errorBanner, { backgroundColor: theme.playSoft, borderColor: theme.playLip }]}>
+        <View
+          style={[
+            styles.errorBanner,
+            { backgroundColor: theme.playSoft, borderColor: theme.playLip },
+          ]}
+        >
           <Text style={[typography.caption, { color: theme.playTextOnLight }]}>{dbError}</Text>
         </View>
       ) : null}
 
       {banner ? (
-        <View style={[styles.bannerBox, { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip }]}>
+        <View
+          style={[
+            styles.bannerBox,
+            { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
+          ]}
+        >
           <Text style={[typography.labelMd, { color: theme.primaryText, textAlign: 'center' }]}>
             {banner}
           </Text>
@@ -400,7 +518,7 @@ export default function AdventureWorldMapScreen() {
       >
         <View style={styles.worldBannerTop}>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[typography.caption, { color: '#FEF3C7' }]}>
+            <Text style={[typography.caption, { color: theme.bannerWarmText }]}>
               {world.propsLabel}
             </Text>
             <Text
@@ -412,11 +530,16 @@ export default function AdventureWorldMapScreen() {
             >
               {world.label}
             </Text>
-            <Text style={[typography.caption, { color: '#FFFFFF', opacity: 0.92 }]}>
+            <Text style={[typography.caption, { color: world.heroText, opacity: 0.92 }]}>
               Step {currentStep} · Next Safe Zone: Step {nextSafe}
             </Text>
           </View>
-          <View style={styles.worldIconPill}>
+          <View
+            style={[
+              styles.worldIconPill,
+              { backgroundColor: theme.overlaySurfaceLight },
+            ]}
+          >
             <AppIcon name={world.accentIcon} size={28} color={world.heroText} />
           </View>
         </View>
@@ -434,17 +557,22 @@ export default function AdventureWorldMapScreen() {
                 style={[
                   styles.themeChip,
                   {
-                    backgroundColor: active ? '#FFD000' : 'rgba(255,255,255,0.2)',
-                    borderColor: active ? '#E09F00' : 'rgba(255,255,255,0.45)',
+                    backgroundColor: active ? theme.primary : theme.overlaySurfaceLight,
+                    borderColor: active ? theme.primaryLip : theme.overlayBorderLight,
                   },
                 ]}
               >
                 <AppIcon
                   name={spec.accentIcon}
-                  size={15}
-                  color={active ? '#1E293B' : '#FFFFFF'}
+                  size={18}
+                  color={active ? theme.primaryText : theme.onAccent}
                 />
-                <Text style={[typography.caption, { color: active ? '#1E293B' : '#FFFFFF' }]}>
+                <Text
+                  style={[
+                    typography.labelMd,
+                    { color: active ? theme.primaryText : theme.onAccent },
+                  ]}
+                >
                   {id === 'cowboy' ? 'Cowboy' : 'Forest'}
                 </Text>
               </Pressable>
@@ -459,14 +587,14 @@ export default function AdventureWorldMapScreen() {
                 animated: !calmFocusMode && !systemReduced,
               });
             }}
-            style={styles.jumpBtn}
+            style={[styles.jumpBtn, { backgroundColor: theme.overlaySurfaceDim }]}
           >
-            <Text style={[typography.caption, { color: '#FFFFFF' }]}>Jump ↓</Text>
+            <Text style={[typography.labelMd, { color: theme.onAccent }]}>Jump ↓</Text>
           </Pressable>
         </View>
       </View>
 
-      {/* Pinned Memory Boost Card */}
+      {/* Pinned Memory Boost Card with Gaju the Memory Giant */}
       <View
         style={[
           styles.boostCard,
@@ -474,9 +602,21 @@ export default function AdventureWorldMapScreen() {
         ]}
       >
         <View style={styles.boostRow}>
+          <View
+            style={[
+              styles.gajuAvatar,
+              { borderColor: theme.surface, backgroundColor: gajuSpec.accentBg(theme) },
+            ]}
+          >
+            <Image
+              source={STITCH_IMAGES[gajuSpec.stickerKey]}
+              style={styles.fillImg}
+              contentFit="cover"
+            />
+          </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[typography.caption, { color: '#FEF08A' }]}>
-              {dueCount > 0 ? `${dueCount} Due · Spaced Review` : '2-Min Warm-Up · +60★'}
+            <Text style={[typography.caption, { color: theme.bannerHighlight }]}>
+              {dueCount > 0 ? `${dueCount} Due · Spaced Review` : 'Gaju · 2-Min Boost'}
             </Text>
             <Text style={[typography.heading, { color: theme.magicText }]}>
               Memory Boost
@@ -484,7 +624,7 @@ export default function AdventureWorldMapScreen() {
           </View>
           <SpeakerButton
             compact
-            text="Two minute Memory Boost! Tap Play to review tricky spots with Jiggy."
+            text="Two minute Memory Boost with Gaju! Tap Play to review tricky spots."
           />
           <ClayButton
             variant="primary"
@@ -496,32 +636,21 @@ export default function AdventureWorldMapScreen() {
         </View>
       </View>
 
-      {/* Quick Activity Strip (Bilingual stays tucked inside Parent Zone!) */}
+      <OfflineModeBanner compact />
+
+      {/* Active Activity Quick Grid (all 8 pillars, 2x4 chunky >= 56px tiles) */}
       <View style={styles.quickRow}>
-        <ClayButton
-          variant="sky"
-          size="sm"
-          icon="brush"
-          label="Trace"
-          onPress={() => router.push('/game/tracing')}
-          style={{ flex: 1 }}
-        />
-        <ClayButton
-          variant="surface"
-          size="sm"
-          icon="book"
-          label="Story"
-          onPress={() => router.push('/game/storybook')}
-          style={{ flex: 1 }}
-        />
-        <ClayButton
-          variant="play"
-          size="sm"
-          icon="family"
-          label="Co-Play"
-          onPress={() => router.push('/game/co-play')}
-          style={{ flex: 1 }}
-        />
+        {WONDER_ACTIVITY_SLOTS.map((slot) => (
+          <ClayButton
+            key={slot.id}
+            variant={slot.variant}
+            size="sm"
+            icon={slot.icon}
+            label={slot.label}
+            onPress={() => router.push(slot.route)}
+            style={styles.quickTile}
+          />
+        ))}
       </View>
 
       <Pressable
@@ -532,7 +661,7 @@ export default function AdventureWorldMapScreen() {
           { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
         ]}
       >
-        <AppIcon name="egg" size={18} color={theme.primaryTextOnLight} />
+        <AppIcon name="egg" size={20} color={theme.primaryTextOnLight} />
         <Text style={[typography.labelMd, { color: theme.text, flex: 1 }]}>
           Daily Quests: {questsDoneCount}/3 Done
         </Text>
@@ -543,7 +672,7 @@ export default function AdventureWorldMapScreen() {
           accessibilityLabel="Calm Focus Mode"
           onPress={() => router.push('/settings/calm-focus')}
           contentStyle={{ paddingHorizontal: 0, paddingVertical: 0 }}
-          style={{ width: 56 }}
+          style={{ width: touchTarget.min }}
         />
       </Pressable>
     </View>
@@ -551,25 +680,12 @@ export default function AdventureWorldMapScreen() {
 
   const ListFooter = (
     <View style={styles.footerBlock}>
-      {adsSupported ? (
-        <View
-          style={[
-            styles.adPlaceholder,
-            { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
-          ]}
-        >
-          <Text style={[typography.caption, { color: theme.textMuted }]}>
-            Sponsored (Play Families Contextual Slot)
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.trustRow}>
-          <AppIcon name="verified" size={16} color={theme.successTextOnLight} />
-          <Text style={[typography.caption, { color: theme.textMuted }]}>
-            Infinite Trail · Safe Zones Expand After Step 100 · Ad-Free
-          </Text>
-        </View>
-      )}
+      <View style={styles.trustRow}>
+        <AppIcon name="verified" size={16} color={theme.successTextOnLight} />
+        <Text style={[typography.caption, { color: theme.textMuted }]}>
+          Infinite Trail · Safe Zones Expand After Step 100 · 100% Ad-Free
+        </Text>
+      </View>
     </View>
   );
 
@@ -580,7 +696,7 @@ export default function AdventureWorldMapScreen() {
         backgroundColor: calmFocusMode ? world.bgTintCalm : world.bgTint,
       }}
     >
-      {/* Sticky Top HUD Bar */}
+      {/* Sticky Top HUD Bar with kid-safe EN | ಕನ್ನಡ Quick Toggle */}
       <View
         style={[
           styles.hud,
@@ -621,7 +737,7 @@ export default function AdventureWorldMapScreen() {
               { backgroundColor: theme.playSoft, borderColor: theme.play },
             ]}
           >
-            <AppIcon name="flame" size={16} color={theme.playTextOnLight} />
+            <AppIcon name="flame" size={15} color={theme.playTextOnLight} />
             <Text style={[typography.labelMd, styles.num, { color: theme.playSoftText }]}>
               {progress.streakDays}
             </Text>
@@ -632,25 +748,43 @@ export default function AdventureWorldMapScreen() {
               { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
             ]}
           >
-            <AppIcon name="star" size={16} color={theme.primaryTextOnLight} />
+            <AppIcon name="star" size={15} color={theme.primaryTextOnLight} />
             <Text style={[typography.labelMd, styles.num, { color: theme.primaryText }]}>
               {progress.stars}
             </Text>
           </View>
-          <View
-            style={[
-              styles.hudBadge,
-              { backgroundColor: theme.successSoft, borderColor: theme.success },
-            ]}
-          >
-            <AppIcon name="heart" size={15} color={theme.successTextOnLight} />
-            <Text style={[typography.labelMd, styles.num, { color: theme.successSoftText }]}>
-              {progress.petHappiness}%
-            </Text>
-          </View>
         </View>
 
+        {/* Kid-Safe EN | ಕನ್ನಡ Pill (purely switches content language, zero settings/links) */}
         <Pressable
+          testID="hud-lang-toggle"
+          accessibilityRole="button"
+          accessibilityLabel={
+            isKannadaActive
+              ? 'Language is English and Kannada. Tap to switch to English only.'
+              : 'Language is English. Tap to turn on Kannada bilingual mode.'
+          }
+          onPress={handleToggleLanguage}
+          style={[
+            styles.langTogglePill,
+            {
+              backgroundColor: isKannadaActive ? theme.skySoft : theme.surface,
+              borderColor: isKannadaActive ? theme.sky : theme.borderSubtle,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              typography.caption,
+              { color: isKannadaActive ? theme.skySoftText : theme.text },
+            ]}
+          >
+            {isKannadaActive ? 'EN · ಕನ್ನಡ' : 'EN'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          testID="parent-zone-btn"
           accessibilityRole="button"
           accessibilityLabel="Parents Settings"
           onPress={() => setGateOpen(true)}
@@ -686,6 +820,18 @@ export default function AdventureWorldMapScreen() {
         ]}
       />
 
+      <GentleCelebrationOverlay
+        visible={celebration !== null}
+        buddyId={celebration?.buddyId ?? 'ollie'}
+        title={celebration?.title}
+        message={celebration?.message}
+        starsEarned={celebration?.starsEarned}
+        stickerName={celebration?.stickerName}
+        wonderStars={3}
+        ctaLabel="Continue Trail"
+        onContinue={() => setCelebration(null)}
+      />
+
       <ParentalGate
         visible={gateOpen}
         reason="Open Parent Zone, Bilingual & Printable Worksheets"
@@ -707,15 +853,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingBottom: spacing.sm,
     borderBottomWidth: 2,
-    gap: spacing.xs + 2,
+    gap: 6,
   },
   avatarWrap: {
     position: 'relative',
+    minWidth: touchTarget.min,
+    minHeight: touchTarget.min,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   lvBadge: {
     position: 'absolute',
-    bottom: -4,
-    right: -6,
+    bottom: 0,
+    right: -2,
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: radius.full,
@@ -737,9 +887,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: radius.full,
     borderWidth: 2,
+  },
+  langTogglePill: {
+    minHeight: touchTarget.min,
+    minWidth: touchTarget.min,
+    paddingHorizontal: 10,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    borderBottomWidth: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   num: {
     fontVariant: ['tabular-nums'],
@@ -794,7 +954,6 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 26,
-    backgroundColor: 'rgba(255,255,255,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -806,20 +965,20 @@ const styles = StyleSheet.create({
   themeChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 6,
+    paddingHorizontal: 14,
     borderRadius: radius.full,
     borderWidth: 1.5,
-    minHeight: 38,
+    minHeight: touchTarget.min,
+    justifyContent: 'center',
   },
   jumpBtn: {
     marginLeft: 'auto',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
     borderRadius: radius.full,
-    backgroundColor: 'rgba(0,0,0,0.2)',
-    minHeight: 38,
+    minHeight: touchTarget.min,
+    minWidth: touchTarget.min,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   boostCard: {
@@ -833,14 +992,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  gajuAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
   quickRow: {
     flexDirection: 'row',
-    gap: spacing.xs + 2,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  quickTile: {
+    width: '47%',
+    flexGrow: 1,
   },
   questsStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    minHeight: touchTarget.comfortable,
     borderRadius: radius.lg,
     borderWidth: 2,
     paddingLeft: spacing.md,
@@ -863,54 +1036,57 @@ const styles = StyleSheet.create({
   nodeCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: spacing.sm + 2,
   },
-  currentFoxBadge: {
+  companionBadge: {
     width: 56,
     height: 56,
     borderRadius: 28,
     overflow: 'hidden',
     borderWidth: 3,
-    borderColor: '#FFFFFF',
+  },
+  nodeHalo: {
+    padding: 5,
+    borderRadius: 56,
+    borderWidth: 3,
+    borderColor: 'transparent',
   },
   stepNode: {
-    width: 92,
-    height: 82,
-    borderRadius: radius.xl,
-    borderCurve: 'continuous',
-    borderWidth: 2.5,
-    borderBottomWidth: 6,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    borderWidth: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 2,
+    gap: 1,
   },
   stepNum: {
     fontFamily: fonts.headline,
     fontSize: 24,
-    lineHeight: 28,
+    lineHeight: 26,
     fontVariant: ['tabular-nums'],
-  },
-  stepTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
   },
   stepDomainTxt: {
     fontFamily: fonts.bodyBold,
     fontSize: 11,
+    lineHeight: 13,
+  },
+  starsDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   safeZoneCard: {
     width: '100%',
-    minHeight: 84,
+    minHeight: 88,
     borderRadius: radius.xl,
     borderCurve: 'continuous',
     borderWidth: 2.5,
-    borderBottomWidth: 6,
+    borderBottomWidth: clay.lipDepthTrail,
     paddingHorizontal: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm + 2,
-    position: 'relative',
   },
   safeIcon: {
     width: 48,
@@ -919,24 +1095,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  inlineFox: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+  milestoneBuddy: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 2.5,
-    borderColor: '#FFFFFF',
+  },
+  fillImg: {
+    width: '100%',
+    height: '100%',
   },
   footerBlock: {
     paddingVertical: spacing.lg,
     alignItems: 'center',
-  },
-  adPlaceholder: {
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    padding: spacing.md,
-    alignItems: 'center',
-    width: '100%',
   },
   trustRow: {
     flexDirection: 'row',

@@ -16,14 +16,14 @@ import {
   useAppStore,
   type DailyQuestId,
 } from '@/store/useAppStore';
-import { clay, getThemePalette, radius, spacing, typography } from '@/theme/tokens';
+import { clay, getThemePalette, radius, spacing, typography, type ThemePalette } from '@/theme/tokens';
 
 const QUESTS: {
   id: DailyQuestId;
   title: string;
   reward: number;
   icon: AppIconName;
-  color: string;
+  getColor: (theme: ThemePalette) => string;
   route: '/game/sort-match?mode=math' | '/(tabs)/pet-room' | '/game/sort-match?mode=boost';
 }[] = [
   {
@@ -31,7 +31,7 @@ const QUESTS: {
     title: 'Play 1 Math Jungle Game',
     reward: QUEST_REWARDS['math-jungle'],
     icon: 'math',
-    color: '#219653',
+    getColor: (t) => t.successLip,
     route: '/game/sort-match?mode=math',
   },
   {
@@ -39,7 +39,7 @@ const QUESTS: {
     title: 'Feed Jiggy a Treat',
     reward: QUEST_REWARDS['feed-berry'],
     icon: 'berry',
-    color: '#D94A2B',
+    getColor: (t) => t.playLip,
     route: '/(tabs)/pet-room',
   },
   {
@@ -47,7 +47,7 @@ const QUESTS: {
     title: 'Finish 2-Min Memory Boost',
     reward: QUEST_REWARDS['memory-boost'],
     icon: 'bolt',
-    color: '#8B42D1',
+    getColor: (t) => t.magic,
     route: '/game/sort-match?mode=boost',
   },
 ];
@@ -148,7 +148,7 @@ export default function DailyQuestsScreen() {
         ]}
       >
         <ConfettiBurst active={hatchedBanner !== null} />
-        <View style={styles.eggFrame}>
+        <View style={[styles.eggFrame, { borderColor: theme.surface }]}>
           <Image
             source={STITCH_IMAGES.rainbowEgg}
             style={{ width: '100%', height: '100%' }}
@@ -230,13 +230,13 @@ export default function DailyQuestsScreen() {
               <View
                 style={[
                   styles.questIcon,
-                  { backgroundColor: done ? theme.successLip : quest.color },
+                  { backgroundColor: done ? theme.successLip : quest.getColor(theme) },
                 ]}
               >
                 <AppIcon
                   name={done ? 'check' : quest.icon}
                   size={24}
-                  color="#FFFFFF"
+                  color={theme.onAccent}
                 />
               </View>
               <View style={{ flex: 1 }}>
@@ -320,7 +320,6 @@ const styles = StyleSheet.create({
     borderRadius: 74,
     overflow: 'hidden',
     borderWidth: 4,
-    borderColor: '#FFFFFF',
   },
   track: {
     width: '100%',

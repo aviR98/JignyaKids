@@ -56,10 +56,13 @@ export default function ProfileSwitcherScreen() {
   const [loading, setLoading] = useState(true);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [gateOpen, setGateOpen] = useState(false);
+  const [gateMode, setGateMode] = useState<'none' | 'dashboard' | 'add-sibling'>('none');
   const [newName, setNewName] = useState('');
-  const [newAvatar, setNewAvatar] = useState<ExplorerAvatarId>('panda');
-  const [newAge, setNewAge] = useState(5);
+  const [newAvatar, setNewAvatar] = useState<ExplorerAvatarId>('mochi');
+  const [newAgeBand, setNewAgeBand] = useState<{ label: string; years: number }>({
+    label: '4–5 yrs',
+    years: 5,
+  });
   const [saving, setSaving] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -104,14 +107,14 @@ export default function ProfileSwitcherScreen() {
       const created = await createChildProfile({
         nickname: newName.trim() || 'Explorer',
         avatarId: newAvatar,
-        ageBand: ageYearsToBand(newAge),
+        ageBand: ageYearsToBand(newAgeBand.years),
       });
       setActiveProfile({
         childId: created.id,
         nickname: created.nickname,
         avatar: created.avatarId,
         ageBand: created.ageBand,
-        ageYears: newAge,
+        ageYears: newAgeBand.years,
       });
       setSheetOpen(false);
       setNewName('');
@@ -142,7 +145,7 @@ export default function ProfileSwitcherScreen() {
             accessibilityLabel="Back"
             onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/map'))}
             contentStyle={styles.iconCap}
-            style={{ width: 52 }}
+            style={{ width: 56 }}
           >
             <AppIcon name="back" size={24} color={theme.text} />
           </ClayButton>
@@ -155,7 +158,7 @@ export default function ProfileSwitcherScreen() {
             <ClayButton
               variant="surface"
               accessibilityLabel="Parent Dashboard"
-              onPress={() => setGateOpen(true)}
+              onPress={() => setGateMode('dashboard')}
               contentStyle={styles.iconCap}
               style={{ width: 56 }}
             >
@@ -255,11 +258,12 @@ export default function ProfileSwitcherScreen() {
               );
             })}
 
-            {/* Add Sibling Card */}
+            {/* Add Sibling Card (gated behind ParentalGate per Stitch wireframes) */}
             <Pressable
+              testID="add-sibling-btn"
               accessibilityRole="button"
-              accessibilityLabel="Add Sibling profile"
-              onPress={() => setSheetOpen(true)}
+              accessibilityLabel="Add Sibling profile, grown-ups only"
+              onPress={() => setGateMode('add-sibling')}
               style={[
                 styles.addCard,
                 {
@@ -275,7 +279,7 @@ export default function ProfileSwitcherScreen() {
                 Add Sibling
               </Text>
               <Text style={[typography.caption, { color: theme.textMuted }]}>
-                Local only · Zero PII
+                Parent Gate · Local only
               </Text>
             </Pressable>
           </View>
@@ -325,25 +329,30 @@ export default function ProfileSwitcherScreen() {
             ))}
           </View>
           <View style={styles.ageRow}>
-            {[3, 4, 5, 6, 7, 8, 9].map((a) => (
+            {[
+              { label: '2.5–3 yrs', years: 3 },
+              { label: '4–5 yrs', years: 5 },
+              { label: '6–7 yrs', years: 7 },
+              { label: '8–9 yrs', years: 9 },
+            ].map((band) => (
               <Pressable
-                key={a}
+                key={band.label}
                 accessibilityRole="radio"
-                accessibilityState={{ checked: newAge === a }}
-                accessibilityLabel={`Age ${a}`}
-                onPress={() => setNewAge(a)}
+                accessibilityState={{ checked: newAgeBand.label === band.label }}
+                accessibilityLabel={`Age ${band.label}`}
+                onPress={() => setNewAgeBand(band)}
                 style={[
                   styles.ageBtn,
                   {
                     backgroundColor:
-                      newAge === a ? theme.primary : theme.surface,
+                      newAgeBand.label === band.label ? theme.primary : theme.surface,
                     borderColor:
-                      newAge === a ? theme.primaryLip : theme.borderSubtle,
+                      newAgeBand.label === band.label ? theme.primaryLip : theme.borderSubtle,
                   },
                 ]}
               >
                 <Text style={[typography.bodyBold, { color: theme.text }]}>
-                  {a}
+                  {band.label}
                 </Text>
               </Pressable>
             ))}
@@ -360,12 +369,21 @@ export default function ProfileSwitcherScreen() {
       </ClaySheet>
 
       <ParentalGate
-        visible={gateOpen}
-        reason="Enter Parent Dashboard & settings"
-        onCancel={() => setGateOpen(false)}
+        visible={gateMode !== 'none'}
+        reason={
+          gateMode === 'add-sibling'
+            ? 'Confirm as a grown-up to add a sibling profile'
+            : 'Enter Parent Dashboard & settings'
+        }
+        onCancel={() => setGateMode('none')}
         onSuccess={() => {
-          setGateOpen(false);
-          router.push('/parent/dashboard');
+          const next = gateMode;
+          setGateMode('none');
+          if (next === 'add-sibling') {
+            setSheetOpen(true);
+          } else if (next === 'dashboard') {
+            router.push('/parent/dashboard');
+          }
         }}
       />
     </View>
@@ -492,13 +510,16 @@ const styles = StyleSheet.create({
   },
   ageRow: {
     flexDirection: 'row',
-    gap: 4,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   ageBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: radius.sm,
+    width: '47%',
+    flexGrow: 1,
+    minHeight: touchTarget.min,
+    borderRadius: radius.md,
     borderWidth: 2,
+    borderBottomWidth: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },

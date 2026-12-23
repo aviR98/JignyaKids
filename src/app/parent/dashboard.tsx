@@ -53,6 +53,7 @@ import {
   getThemePalette,
   radius,
   spacing,
+  touchTarget,
   typography,
 } from '@/theme/tokens';
 import { openExternalUrlSafely } from '@/utils/externalLinks';
@@ -165,9 +166,20 @@ export default function ParentDashboardScreen() {
   const tricky = selectMissedSkillsForWorksheet(records, 3).filter(
     (r) => r.lapses > 0 || (r.lastQuality !== null && r.lastQuality < 4),
   );
-  const phonicsPct = computeDomainMasteryPercent(records, ['phonics', 'tracing']);
+  const phonicsPct = computeDomainMasteryPercent(records, [
+    'phonics',
+    'tracing',
+    'spelling',
+    'flashcard',
+  ]);
   const mathPct = computeDomainMasteryPercent(records, ['addition', 'counting']);
-  const logicPct = computeDomainMasteryPercent(records, ['colors', 'shapes', 'patterns']);
+  const logicPct = computeDomainMasteryPercent(records, [
+    'colors',
+    'shapes',
+    'patterns',
+    'visual-logic',
+    'jigsaw',
+  ]);
 
   const handleSliderChange = (value: number) => {
     setBedtimeLimitMinutes(value);
@@ -351,7 +363,7 @@ export default function ParentDashboardScreen() {
           accessibilityLabel="Close Parent Dashboard"
           onPress={safeGoBack}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -523,6 +535,22 @@ export default function ParentDashboardScreen() {
           title="Multi-Child Profile Switcher"
           subtitle="Switch or add local sibling profiles"
           onPress={() => router.push('/profile-switcher')}
+          theme={theme}
+        />
+        <NavRow
+          icon="shield"
+          color={theme.successTextOnLight}
+          title="Bundled Offline Status"
+          subtitle="Installed local content & Airplane Mode check"
+          onPress={() => router.push('/parent/offline-status')}
+          theme={theme}
+        />
+        <NavRow
+          icon="speaker"
+          color={theme.skyTextOnLight}
+          title="Regional Voice Checker"
+          subtitle="Check offline Kannada, Hindi & Indic TTS packs"
+          onPress={() => router.push('/parent/offline-status?section=voices')}
           theme={theme}
         />
         <NavRow
@@ -855,7 +883,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm + 2,
-    paddingVertical: 6,
+    paddingVertical: 8,
+    minHeight: touchTarget.min,
   },
   navIcon: {
     width: 42,

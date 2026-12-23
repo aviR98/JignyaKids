@@ -185,7 +185,7 @@ export default function WeeklyShareHubScreen() {
           accessibilityLabel="Back"
           onPress={safeGoBack}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -240,7 +240,7 @@ export default function WeeklyShareHubScreen() {
             Recommended for WhatsApp &amp; family groups
           </Text>
         </View>
-        <Host matchContents seedColor="#2ECC71">
+        <Host matchContents seedColor={theme.success}>
           <Switch value={piiSafeShare} onValueChange={setPiiSafeShare} />
         </Host>
       </View>

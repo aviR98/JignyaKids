@@ -16,15 +16,15 @@ import { AVATAR_OPTIONS, AvatarBadge } from '@/components/avatar-badge';
 import { ClayButton } from '@/components/clay-button';
 import { JiggyMascot } from '@/components/jiggy-mascot';
 import { SpeakerButton } from '@/components/speaker-button';
-import {
-  ageYearsToBand,
-  useAppStore,
-  type ExplorerAvatarId,
-  type SuperpowerFocus,
-} from '@/store/useAppStore';
-import { WORLD_THEMES, getWorldTheme } from '@/theme/worldThemes';
 import type { WorldThemeId } from '@/engine/worldTrail';
 import { speakPrompt } from '@/services/audio';
+import {
+  useAppStore,
+  type AgeBand,
+  type ExplorerAvatarId,
+  type LanguageMode,
+  type SuperpowerFocus,
+} from '@/store/useAppStore';
 import {
   clay,
   fonts,
@@ -34,54 +34,85 @@ import {
   spacing,
   touchTarget,
   typography,
+  type ThemePalette,
 } from '@/theme/tokens';
+import { WORLD_THEMES, getWorldTheme } from '@/theme/worldThemes';
 
-const AGE_PILLS = [3, 4, 5, 6, 7, 8, 9] as const;
+const AGE_BAND_PILLS: readonly {
+  id: string;
+  label: string;
+  ageYears: number;
+  ageBand: AgeBand;
+}[] = [
+  { id: '2.5-3', label: '2.5 – 3 yrs', ageYears: 3, ageBand: '2.5-4' },
+  { id: '4-5', label: '4 – 5 yrs', ageYears: 5, ageBand: '4-6' },
+  { id: '6-7', label: '6 – 7 yrs', ageYears: 7, ageBand: '6-9' },
+  { id: '8-9', label: '8 – 9 yrs', ageYears: 9, ageBand: '6-9' },
+];
 
-const FOCUS_OPTIONS: {
+const LANGUAGE_MODES: readonly { id: LanguageMode; label: string; sub: string }[] = [
+  { id: 'en', label: 'English', sub: 'English only' },
+  { id: 'kn', label: 'ಕನ್ನಡ', sub: 'Kannada' },
+  { id: 'bilingual', label: 'Bilingual', sub: 'EN + ಕನ್ನಡ' },
+];
+
+const FOCUS_OPTIONS: readonly {
   id: SuperpowerFocus;
   title: string;
   subtitle: string;
   icon: AppIconName;
-  color: string;
+  getColor: (theme: ThemePalette) => string;
 }[] = [
   {
     id: 'reading',
     title: 'Reading & Phonics',
     subtitle: 'SH/CH sounds, tracing & stories',
     icon: 'book',
-    color: '#1B76AD',
+    getColor: (t) => t.sky,
   },
   {
     id: 'math',
     title: 'Speedy Math',
     subtitle: 'Counting, sums & playful puzzles',
     icon: 'math',
-    color: '#FF6B4A',
+    getColor: (t) => t.play,
   },
   {
     id: 'logic',
     title: 'Logic & Memory',
     subtitle: 'Shapes, colors & smart review',
     icon: 'puzzle',
-    color: '#8B42D1',
+    getColor: (t) => t.magic,
   },
 ];
 
 /**
- * Zero Login Wall 3-Tap Onboarding -> routes to Verifiable Parental Consent (VPC)
+ * Zero Login Wall Onboarding -> routes to Verifiable Parental Consent (VPC)
  * BEFORE persisting any child record to SQLite/MMKV.
+ * Features: Offline/Zero-Cloud trust badge, English/Kannada/Bilingual picker,
+ * wrapped 2x2 age-band pills (2.5-9), all 10 3D claymorphic buddies.
  */
 export default function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const calmFocusMode = useAppStore((s) => s.calmFocusMode);
   const dyslexiaSpacing = useAppStore((s) => s.dyslexiaSpacing);
   const soundEnabled = useAppStore((s) => s.soundEnabled);
+  const languageMode = useAppStore((s) => s.languageMode);
+  const setLanguageMode = useAppStore((s) => s.setLanguageMode);
   const selectedWorldTheme = useAppStore((s) => s.selectedWorldTheme);
   const setSelectedWorldTheme = useAppStore((s) => s.setSelectedWorldTheme);
   const setPendingDraft = useAppStore((s) => s.setPendingDraft);
   const theme = getThemePalette(calmFocusMode);
   const worldSpec = getWorldTheme(selectedWorldTheme);
+
+  const [selectedBandId, setSelectedBandId] = useState<string>('4-5');
+  const [focus, setFocus] = useState<SuperpowerFocus>('math');
+  const [avatar, setAvatar] = useState<ExplorerAvatarId>('jiggy');
+  const [nickname, setNickname] = useState('');
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  const activeAgeSpec =
+    AGE_BAND_PILLS.find((b) => b.id === selectedBandId) ?? AGE_BAND_PILLS[1];
 
   const handlePickWorld = (id: WorldThemeId) => {
     setSelectedWorldTheme(id);
@@ -94,21 +125,16 @@ export default function OnboardingScreen() {
     }
   };
 
-  const [ageYears, setAgeYears] = useState<number>(6);
-  const [focus, setFocus] = useState<SuperpowerFocus>('math');
-  const [avatar, setAvatar] = useState<ExplorerAvatarId>('lion');
-  const [nickname, setNickname] = useState('');
-  const [errorText, setErrorText] = useState<string | null>(null);
-
   const handleContinue = () => {
     try {
       setErrorText(null);
       setPendingDraft({
         nickname: nickname.trim() || 'Little Explorer',
         avatar,
-        ageBand: ageYearsToBand(ageYears),
-        ageYears,
+        ageBand: activeAgeSpec.ageBand,
+        ageYears: activeAgeSpec.ageYears,
         focus,
+        languageMode,
       });
       router.push('/parent/consent?from=onboarding');
     } catch {
@@ -134,21 +160,18 @@ export default function OnboardingScreen() {
           },
         ]}
       >
-        {/* 3-Step Visual Indicator */}
-        <View style={styles.stepsRow}>
-          {['1 · Age', '2 · Focus', '3 · Buddy'].map((label) => (
-            <View
-              key={label}
-              style={[
-                styles.stepPill,
-                { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
-              ]}
-            >
-              <Text style={[typography.caption, { color: theme.primaryTextOnLight }]}>
-                {label}
-              </Text>
-            </View>
-          ))}
+        {/* Top Offline / Zero-Cloud Trust Badge (honest, zero trial bait) */}
+        <View
+          testID="trust-badge-offline"
+          style={[
+            styles.trustBadge,
+            { backgroundColor: theme.successSoft, borderColor: theme.success },
+          ]}
+        >
+          <AppIcon name="shield" size={18} color={theme.successTextOnLight} />
+          <Text style={[typography.labelMd, { color: theme.successSoftText }]}>
+            100% Offline • Zero Cloud • Zero Ads
+          </Text>
         </View>
 
         {/* Header */}
@@ -164,14 +187,136 @@ export default function OnboardingScreen() {
           </Text>
           <SpeakerButton
             compact
-            text="Let's build your adventure! Pick your age, superpower focus, and explorer buddy."
+            text="Let's build your adventure! Pick your language, age, superpower focus, and explorer buddy."
           />
         </View>
 
         <JiggyMascot mood="happy" size="md" circular />
 
+        {errorText ? (
+          <View
+            style={[
+              styles.errorBox,
+              { backgroundColor: theme.playSoft, borderColor: theme.playLip },
+            ]}
+          >
+            <Text style={[typography.caption, { color: theme.playTextOnLight }]}>
+              {errorText}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Language Selector: English | ಕನ್ನಡ | Bilingual */}
+        <View
+          testID="trust-badge-offline"
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.borderSubtle,
+              boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+            },
+          ]}
+        >
+          <Text style={[typography.heading, { color: theme.text }]}>
+            Language
+          </Text>
+          <View style={styles.langRow}>
+            {LANGUAGE_MODES.map((opt) => {
+              const selected = languageMode === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  testID={opt.id === 'bilingual' ? 'lang-pill-bi' : `lang-pill-${opt.id}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${opt.label}, ${opt.sub}`}
+                  onPress={() => setLanguageMode(opt.id)}
+                  style={[
+                    styles.langPill,
+                    {
+                      backgroundColor: selected ? theme.primary : theme.canvasSky,
+                      borderColor: selected ? theme.primaryLip : theme.borderSubtle,
+                      borderBottomWidth: selected ? 5 : 3,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      typography.labelMd,
+                      { color: selected ? theme.primaryText : theme.text, textAlign: 'center' },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: selected ? theme.primaryText : theme.textMuted, textAlign: 'center' },
+                    ]}
+                  >
+                    {opt.sub}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Step 1: Wrapped 4-Pill Age-Band Grid (2.5–9) */}
+        <View
+          testID="trust-badge-offline"
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.borderSubtle,
+              boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+            },
+          ]}
+        >
+          <Text style={[typography.heading, { color: theme.text }]}>
+            1. Child&apos;s Age
+          </Text>
+          <View style={styles.ageGrid}>
+            {AGE_BAND_PILLS.map((band) => {
+              const selected = selectedBandId === band.id;
+              return (
+                <Pressable
+                  key={band.id}
+                  testID={`age-band-${band.id}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`Age ${band.label}`}
+                  onPress={() => setSelectedBandId(band.id)}
+                  style={[
+                    styles.agePill,
+                    {
+                      backgroundColor: selected ? theme.primary : theme.canvasSky,
+                      borderColor: selected ? theme.primaryLip : theme.borderSubtle,
+                      borderBottomWidth: selected ? 5 : 3,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontFamily: fonts.headline,
+                      fontSize: 19,
+                      color: theme.text,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {band.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         {/* World Theme Selection (Cowboy vs Forest) */}
         <View
+          testID="trust-badge-offline"
           style={[
             styles.card,
             {
@@ -218,7 +363,7 @@ export default function OnboardingScreen() {
                   <Text
                     style={[
                       typography.caption,
-                      { color: theme.textMuted, textAlign: 'center', fontSize: 11 },
+                      { color: theme.textMuted, textAlign: 'center' },
                     ]}
                   >
                     {spec.propsLabel}
@@ -229,65 +374,9 @@ export default function OnboardingScreen() {
           </View>
         </View>
 
-        {errorText ? (
-          <View style={[styles.errorBox, { backgroundColor: theme.playSoft, borderColor: theme.playLip }]}>
-            <Text style={[typography.caption, { color: theme.playTextOnLight }]}>
-              {errorText}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* Step 1: Child's Age */}
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.borderSubtle,
-              boxShadow: calmFocusMode ? undefined : clay.cardShadow,
-            },
-          ]}
-        >
-          <Text style={[typography.heading, { color: theme.text }]}>
-            1. Child&apos;s Age
-          </Text>
-          <View style={styles.ageGrid}>
-            {AGE_PILLS.map((age) => {
-              const selected = ageYears === age;
-              return (
-                <Pressable
-                  key={age}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected }}
-                  accessibilityLabel={`Age ${age}`}
-                  onPress={() => setAgeYears(age)}
-                  style={[
-                    styles.agePill,
-                    {
-                      backgroundColor: selected ? theme.primary : theme.canvasSky,
-                      borderColor: selected ? theme.primaryLip : theme.borderSubtle,
-                      borderBottomWidth: selected ? 5 : 3,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontFamily: fonts.headline,
-                      fontSize: 22,
-                      color: theme.text,
-                      fontVariant: ['tabular-nums'],
-                    }}
-                  >
-                    {age}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
         {/* Step 2: Superpower Focus */}
         <View
+          testID="trust-badge-offline"
           style={[
             styles.card,
             {
@@ -318,8 +407,8 @@ export default function OnboardingScreen() {
                     },
                   ]}
                 >
-                  <View style={[styles.focusIcon, { backgroundColor: item.color }]}>
-                    <AppIcon name={item.icon} size={24} color="#FFFFFF" />
+                  <View style={[styles.focusIcon, { backgroundColor: item.getColor(theme) }]}>
+                    <AppIcon name={item.icon} size={24} color={theme.onAccent} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text
@@ -344,8 +433,9 @@ export default function OnboardingScreen() {
           </View>
         </View>
 
-        {/* Step 3: All 6 Explorer Buddies + Optional Local Nickname */}
+        {/* Step 3: All 10 3D Claymorphic Explorer Buddies */}
         <View
+          testID="trust-badge-offline"
           style={[
             styles.card,
             {
@@ -366,7 +456,7 @@ export default function OnboardingScreen() {
                   key={item.id}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: selected }}
-                  accessibilityLabel={item.label}
+                  accessibilityLabel={`${item.label}, ${item.trait}`}
                   onPress={() => setAvatar(item.id)}
                   style={[
                     styles.avatarPick,
@@ -376,7 +466,7 @@ export default function OnboardingScreen() {
                     },
                   ]}
                 >
-                  <AvatarBadge avatarId={item.id} size={48} showLabel />
+                  <AvatarBadge avatarId={item.id} size={52} showLabel />
                 </Pressable>
               );
             })}
@@ -399,8 +489,9 @@ export default function OnboardingScreen() {
           />
         </View>
 
-        {/* Honest Local Guest Hook */}
+        {/* Honest Local Guest Plan Summary */}
         <View
+          testID="trust-badge-offline"
           style={[
             styles.planCard,
             {
@@ -422,7 +513,12 @@ export default function OnboardingScreen() {
               { color: theme.magicText },
             ]}
           >
-            Short daily play sessions tailored for age {ageYears}!
+            Short daily play tailored for {activeAgeSpec.label}
+            {languageMode === 'bilingual'
+              ? ' in English & ಕನ್ನಡ!'
+              : languageMode === 'kn'
+                ? ' in ಕನ್ನಡ!'
+                : ' in English!'}
           </Text>
           <Text style={[typography.caption, { color: theme.magicSoft }]}>
             100% offline guest mode · Zero account or login wall required
@@ -430,6 +526,7 @@ export default function OnboardingScreen() {
         </View>
 
         <ClayButton
+          testID="onboarding-continue-btn"
           variant="success"
           size="lg"
           icon="shield"
@@ -448,16 +545,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
-  stepsRow: {
+  trustBadge: {
     flexDirection: 'row',
-    gap: spacing.xs + 2,
+    alignItems: 'center',
     justifyContent: 'center',
-  },
-  stepPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: radius.full,
-    borderWidth: 1.5,
+    borderWidth: 2,
   },
   headerRow: {
     flexDirection: 'row',
@@ -476,6 +572,20 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.sm + 4,
   },
+  langRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  langPill: {
+    flex: 1,
+    minHeight: touchTarget.min,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    paddingVertical: spacing.xs + 2,
+    paddingHorizontal: spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   worldRow: {
     flexDirection: 'row',
     gap: spacing.sm,
@@ -490,30 +600,33 @@ const styles = StyleSheet.create({
     minHeight: 116,
   },
   worldIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   ageGrid: {
     flexDirection: 'row',
-    gap: 6,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   agePill: {
-    flex: 1,
-    minWidth: 0,
+    width: '47%',
+    flexGrow: 1,
     minHeight: touchTarget.min,
     borderRadius: radius.md,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
   },
   focusCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm + 4,
     padding: spacing.sm + 4,
+    minHeight: touchTarget.comfortable,
     borderRadius: radius.md,
     borderWidth: 2,
   },
@@ -530,9 +643,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   avatarPick: {
-    width: '31%',
+    width: '30%',
     flexGrow: 1,
+    minHeight: 88,
     alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 2.5,

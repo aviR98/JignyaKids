@@ -16,19 +16,33 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon, type AppIconName } from '@/components/app-icon';
 import { ClayButton } from '@/components/clay-button';
 import { SpeakerButton } from '@/components/speaker-button';
+import { BUDDY_ROSTER, getBuddySpec } from '@/constants/buddies';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
+import {
+  DEFAULT_BUDDY_LOADOUT,
+  WARDROBE_TIERS,
+  findWardrobeItem,
+  type GearSlot,
+  type WardrobeItem,
+} from '@/constants/wardrobe';
 import { stopSpeech } from '@/services/audio';
 import {
   selectActiveProgress,
   useAppStore,
-  type OutfitId,
   type TreatId,
 } from '@/store/useAppStore';
-import { clay, getThemePalette, radius, spacing, typography } from '@/theme/tokens';
+import {
+  clay,
+  getThemePalette,
+  radius,
+  spacing,
+  touchTarget,
+  typography,
+} from '@/theme/tokens';
 
-type ShelfTab = 'treats' | 'outfits' | 'stickers';
+type ShelfTab = 'treats' | 'wardrobe' | 'stickers';
 
-const TREATS: {
+const TREATS: readonly {
   id: TreatId;
   label: string;
   cost: number;
@@ -40,39 +54,38 @@ const TREATS: {
   { id: 'honey-cone', label: 'Honey Cone', cost: 50, happiness: 22, fullness: 30, icon: 'sparkle' },
 ];
 
-const OUTFITS: {
-  id: OutfitId;
-  label: string;
-  cost: number;
-  color: string;
-  icon: AppIconName;
-}[] = [
-  { id: 'galaxy-cape', label: 'Galaxy Cape', cost: 80, color: '#8B42D1', icon: 'moon' },
-  { id: 'star-hat', label: 'Star Hat', cost: 60, color: '#FFD000', icon: 'star' },
-  { id: 'cozy-scarf', label: 'Cozy Scarf', cost: 40, color: '#FF6B4A', icon: 'heart' },
-];
-
 /**
- * Jiggy's Care & Sticker Treehouse:
- * - Zero punitive hungry-pet penalties.
- * - Fixed feedJiggy (consumes owned treats first, never increments inventory on feed!).
- * - Visual outfit badges & interactive tap-to-place Sticker Wall persisted per child.
- * - Cleaned-up toast timer & bounce celebration on feed.
+ * Jiggy & Friends Care Treehouse + 10-Buddy 4-Tier Star Wardrobe (Stitch 4 & 24):
+ * - 100% earned via Learning Stars (zero real money, zero loot boxes, zero Pro locks).
+ * - Mix-and-match 3 slots (Hat, Outfit, Aura) + Color Theme per buddy.
+ * - Hats (10★), Outfits (25★), Auras (50★), Themes (100★).
+ * - Non-punitive care meters + tap-to-place Sticker Wall persisted per child.
  */
 export default function PetRoomScreen() {
   const insets = useSafeAreaInsets();
   const calmFocusMode = useAppStore((s) => s.calmFocusMode);
   const progress = useAppStore(selectActiveProgress);
   const feedJiggy = useAppStore((s) => s.feedJiggy);
-  const buyOrEquipOutfit = useAppStore((s) => s.buyOrEquipOutfit);
+  const setSelectedWardrobeBuddy = useAppStore((s) => s.setSelectedWardrobeBuddy);
+  const buyOrEquipGear = useAppStore((s) => s.buyOrEquipGear);
   const togglePlaceSticker = useAppStore((s) => s.togglePlaceSticker);
   const systemReduced = useReducedMotion();
   const theme = getThemePalette(calmFocusMode);
 
-  const [tab, setTab] = useState<ShelfTab>('treats');
+  const [tab, setTab] = useState<ShelfTab>('wardrobe');
+  const [gearSlot, setGearSlot] = useState<GearSlot>('hat');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bounce = useSharedValue(1);
+
+  const activeBuddy = getBuddySpec(progress.selectedWardrobeBuddy ?? 'jiggy');
+  const loadout = progress.equippedByBuddy?.[activeBuddy.id] ?? DEFAULT_BUDDY_LOADOUT;
+  const activeTier = WARDROBE_TIERS.find((t) => t.slot === gearSlot) ?? WARDROBE_TIERS[0];
+
+  const hatItem = findWardrobeItem('hat', loadout.hat);
+  const outfitItem = findWardrobeItem('outfit', loadout.outfit);
+  const auraItem = findWardrobeItem('aura', loadout.aura);
+  const colorThemeItem = findWardrobeItem('theme', loadout.theme);
 
   useFocusEffect(
     useCallback(() => {
@@ -109,6 +122,36 @@ export default function PetRoomScreen() {
     transform: [{ scale: bounce.get() }],
   }));
 
+  const isItemOwned = (item: WardrobeItem): boolean => {
+    if (item.cost === 0) return true;
+    if (item.slot === 'hat') return (progress.ownedHats ?? ['none']).includes(item.id as never);
+    if (item.slot === 'outfit') return (progress.ownedOutfits ?? ['none']).includes(item.id as never);
+    if (item.slot === 'aura') return (progress.ownedAuras ?? ['none']).includes(item.id as never);
+    return (progress.ownedColorThemes ?? ['meadow']).includes(item.id as never);
+  };
+
+  const isItemEquipped = (item: WardrobeItem): boolean => {
+    if (item.slot === 'hat') return loadout.hat === item.id;
+    if (item.slot === 'outfit') return loadout.outfit === item.id;
+    if (item.slot === 'aura') return loadout.aura === item.id;
+    return loadout.theme === item.id;
+  };
+
+  const handleGearPress = (item: WardrobeItem) => {
+    const owned = isItemOwned(item);
+    const ok = buyOrEquipGear(item.slot, item.id, item.cost, activeBuddy.id);
+    if (ok) {
+      triggerBounce();
+      showToast(
+        owned
+          ? `${activeBuddy.name} equipped ${item.label}!`
+          : `Unlocked ${item.label} for ${activeBuddy.name}!`,
+      );
+    } else {
+      showToast(`Earn ${item.cost - progress.stars} more stars to unlock ${item.label}.`);
+    }
+  };
+
   const handleFeed = (treat: (typeof TREATS)[number]) => {
     const res = feedJiggy(treat.id, treat.cost, treat.happiness, treat.fullness);
     if (res.ok) {
@@ -116,24 +159,15 @@ export default function PetRoomScreen() {
       showToast(
         res.usedOwned
           ? `Yum! Used 1 free ${treat.label}! +${treat.happiness}% Happy`
-          : `Yum! Jiggy loved the ${treat.label}! +${treat.happiness}% Happy`,
+          : `Yum! ${activeBuddy.name} loved the ${treat.label}! +${treat.happiness}% Happy`,
       );
     } else {
       showToast(`Play a puzzle to earn ${treat.cost - progress.stars} more stars!`);
     }
   };
 
-  const handleOutfit = (outfit: (typeof OUTFITS)[number]) => {
-    const ok = buyOrEquipOutfit(outfit.id, outfit.cost);
-    if (ok) {
-      triggerBounce();
-      showToast(`Jiggy is wearing ${outfit.label}!`);
-    } else {
-      showToast(`Earn ${outfit.cost - progress.stars} more stars to unlock ${outfit.label}.`);
-    }
-  };
-
-  const equippedMeta = OUTFITS.find((o) => o.id === progress.equippedOutfit);
+  const stageBg = colorThemeItem ? colorThemeItem.tint(theme) : theme.surface;
+  const stageBorder = auraItem ? auraItem.accent(theme) : colorThemeItem ? colorThemeItem.accent(theme) : theme.borderSubtle;
 
   return (
     <ScrollView
@@ -158,7 +192,7 @@ export default function PetRoomScreen() {
               { color: theme.text, fontSize: 20, lineHeight: 26, flexShrink: 1 },
             ]}
           >
-            Jiggy&apos;s Treehouse
+            Buddy Wardrobe
           </Text>
         </View>
         <View style={styles.headerRight}>
@@ -175,50 +209,36 @@ export default function PetRoomScreen() {
           </View>
           <SpeakerButton
             compact
-            text={`Welcome to Jiggy's Treehouse! You have ${progress.stars} stars. Feed Jiggy a treat or decorate the room with outfits and stickers!`}
+            text={`Welcome to the Buddy Wardrobe! You have ${progress.stars} stars. Customize ${activeBuddy.name} with hats, outfits, auras, and themes!`}
           />
         </View>
       </View>
 
-      {/* Interactive Treehouse Hero with Visual Outfit & Placed Stickers */}
+      {/* Interactive Hero Stage with Live Buddy + 3-Slot Badges + Aura Ring + Stickers */}
       <Animated.View
         style={[
           styles.heroCard,
           heroAnimStyle,
           {
-            borderColor: equippedMeta ? equippedMeta.color : theme.borderSubtle,
+            backgroundColor: stageBg,
+            borderColor: stageBorder,
             boxShadow: calmFocusMode ? undefined : clay.cardShadow,
           },
         ]}
       >
         <Image
           source={STITCH_IMAGES.jiggyTreehouse}
-          style={styles.heroImg}
+          style={styles.heroBgImg}
           contentFit="cover"
         />
+        <View style={[styles.heroScrim, { backgroundColor: theme.scrim }]} />
 
-        {/* Visual Outfit Overlay */}
-        {equippedMeta ? (
-          <View
-            style={[
-              styles.outfitOverlayBadge,
-              { backgroundColor: equippedMeta.color, borderColor: '#FFFFFF' },
-            ]}
-          >
-            <AppIcon
-              name={equippedMeta.icon}
-              size={22}
-              color={equippedMeta.id === 'star-hat' ? '#1E293B' : '#FFFFFF'}
-            />
-          </View>
-        ) : null}
-
-        {/* Persisted Placed Stickers */}
+        {/* Placed Stickers */}
         {progress.placedStickers.map((st) => (
           <Pressable
             key={st.name}
             accessibilityRole="button"
-            accessibilityLabel={`Remove sticker ${st.name} from treehouse`}
+            accessibilityLabel={`Remove sticker ${st.name}`}
             onPress={() => {
               togglePlaceSticker(st.name);
               showToast(`Moved ${st.name} back to sticker shelf.`);
@@ -240,19 +260,45 @@ export default function PetRoomScreen() {
           </Pressable>
         ))}
 
-        {equippedMeta ? (
+        <View style={styles.heroCenter}>
           <View
             style={[
-              styles.outfitTag,
-              { backgroundColor: theme.magic, borderColor: theme.magicLip },
+              styles.auraRing,
+              {
+                backgroundColor: auraItem ? auraItem.tint(theme) : activeBuddy.accentBg(theme),
+                borderColor: auraItem ? auraItem.accent(theme) : theme.surface,
+              },
             ]}
           >
-            <AppIcon name="sparkle" size={14} color="#FFD000" />
-            <Text style={[typography.caption, { color: '#FFFFFF' }]}>
-              Wearing: {equippedMeta.label}
-            </Text>
+            <Image
+              source={STITCH_IMAGES[activeBuddy.stickerKey]}
+              style={styles.heroBuddyImg}
+              contentFit="cover"
+            />
           </View>
-        ) : null}
+          <Text style={[typography.heading, { color: theme.onAccent }]}>
+            {activeBuddy.name} · {activeBuddy.trait}
+          </Text>
+
+          <View style={styles.equippedStrip}>
+            {[hatItem, outfitItem, auraItem]
+              .filter((x): x is WardrobeItem => Boolean(x))
+              .map((item) => (
+                <View
+                  key={`${item.slot}-${item.id}`}
+                  style={[
+                    styles.equippedChip,
+                    { backgroundColor: item.tint(theme), borderColor: item.accent(theme) },
+                  ]}
+                >
+                  <AppIcon name={item.icon} size={14} color={item.fg(theme)} />
+                  <Text style={[typography.caption, { color: item.fg(theme) }]}>
+                    {item.label}
+                  </Text>
+                </View>
+              ))}
+          </View>
+        </View>
       </Animated.View>
 
       {toast ? (
@@ -268,7 +314,51 @@ export default function PetRoomScreen() {
         </View>
       ) : null}
 
-      {/* Positive Care Meters (never punitive) */}
+      {/* 10-Buddy Horizontal Picker Strip (Stitch 24) */}
+      <View style={styles.buddySection}>
+        <Text style={[typography.labelMd, { color: theme.text }]}>
+          Pick Your Buddy (10)
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.buddyStrip}
+        >
+          {BUDDY_ROSTER.map((buddy) => {
+            const selected = buddy.id === activeBuddy.id;
+            return (
+              <Pressable
+                key={buddy.id}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: selected }}
+                accessibilityLabel={`${buddy.name}, ${buddy.trait}`}
+                onPress={() => {
+                  setSelectedWardrobeBuddy(buddy.id);
+                  triggerBounce();
+                }}
+                style={[
+                  styles.buddyPill,
+                  {
+                    backgroundColor: selected ? theme.primarySoft : theme.surface,
+                    borderColor: selected ? theme.primaryLip : theme.borderSubtle,
+                  },
+                ]}
+              >
+                <Image
+                  source={STITCH_IMAGES[buddy.stickerKey]}
+                  style={styles.buddyThumb}
+                  contentFit="cover"
+                />
+                <Text style={[typography.caption, { color: theme.text }]}>
+                  {buddy.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Positive Care Meters */}
       <View style={styles.metersRow}>
         <View
           style={[
@@ -327,137 +417,210 @@ export default function PetRoomScreen() {
         </View>
       </View>
 
-      <ClayButton
-        variant="primary"
-        size="lg"
-        icon="cookie"
-        label={
-          progress.ownedTreats['star-berry'] > 0
-            ? `Feed Star Berry (${progress.ownedTreats['star-berry']} Free!)`
-            : 'Feed Star Berry (25 Stars)'
-        }
-        fullWidth
-        onPress={() => handleFeed(TREATS[0])}
-      />
-
-      {/* Shelf Tabs */}
+      {/* Shelf Tabs (>= 56px targets) */}
       <View
         style={[
           styles.shelfTabs,
           { backgroundColor: theme.surfaceMuted, borderColor: theme.borderSubtle },
         ]}
       >
-        {(['treats', 'outfits', 'stickers'] as const).map((key) => {
-          const active = tab === key;
+        {([
+          { id: 'wardrobe', label: 'Wardrobe' },
+          { id: 'treats', label: 'Treats' },
+          { id: 'stickers', label: `Stickers (${progress.unlockedStickers.length})` },
+        ] as const).map((entry) => {
+          const active = tab === entry.id;
           return (
             <Pressable
-              key={key}
+              key={entry.id}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              onPress={() => setTab(key)}
-              style={[styles.shelfTabBtn, active && { backgroundColor: theme.surface }]}
+              onPress={() => setTab(entry.id)}
+              style={[
+                styles.shelfTabBtn,
+                active && { backgroundColor: theme.surface, borderColor: theme.borderSubtle, borderWidth: 1.5 },
+              ]}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   typography.labelMd,
                   { color: active ? theme.text : theme.textMuted },
                 ]}
               >
-                {key === 'treats' ? 'Treats' : key === 'outfits' ? 'Outfits' : `Stickers (${progress.unlockedStickers.length})`}
+                {entry.label}
               </Text>
             </Pressable>
           );
         })}
       </View>
 
-      {/* Shelf Content */}
-      {tab === 'treats' ? (
-        <View style={styles.itemsGrid}>
-          {TREATS.map((treat) => {
-            const owned = progress.ownedTreats[treat.id];
-            return (
-              <Pressable
-                key={treat.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Feed ${treat.label}. ${owned > 0 ? `${owned} free owned` : `Costs ${treat.cost} stars`}. Adds ${treat.happiness} percent happiness`}
-                onPress={() => handleFeed(treat)}
-                style={[
-                  styles.itemCard,
-                  {
-                    backgroundColor: theme.surface,
-                    borderColor: treat.id === 'star-berry' ? theme.success : theme.primaryLip,
-                  },
-                ]}
-              >
-                <View
+      {/* 4-Tier 100%-Earned Wardrobe */}
+      {tab === 'wardrobe' ? (
+        <View style={{ gap: spacing.sm + 4 }}>
+          <View style={styles.tierRow}>
+            {WARDROBE_TIERS.map((tier) => {
+              const active = tier.slot === gearSlot;
+              return (
+                <Pressable
+                  key={tier.slot}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setGearSlot(tier.slot)}
                   style={[
-                    styles.itemIcon,
+                    styles.tierPill,
                     {
-                      backgroundColor:
-                        treat.id === 'star-berry' ? theme.successSoft : theme.primarySoft,
+                      backgroundColor: active ? theme.primary : theme.surface,
+                      borderColor: active ? theme.primaryLip : theme.borderSubtle,
+                      borderBottomWidth: active ? 5 : 3,
                     },
                   ]}
                 >
-                  <AppIcon
-                    name={treat.icon}
-                    size={28}
-                    color={
-                      treat.id === 'star-berry'
-                        ? theme.successTextOnLight
-                        : theme.primaryTextOnLight
-                    }
-                  />
-                </View>
-                <Text style={[typography.bodyBold, { color: theme.text }]}>
-                  {treat.label}
-                </Text>
-                <Text style={[typography.caption, { color: theme.successTextOnLight }]}>
-                  {owned > 0 ? `${owned} Free!` : `${treat.cost} ★`} · +{treat.happiness}%
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <Text
+                    style={[
+                      typography.labelMd,
+                      { color: active ? theme.primaryText : theme.text },
+                    ]}
+                  >
+                    {tier.label}
+                  </Text>
+                  <Text
+                    style={[
+                      typography.caption,
+                      { color: active ? theme.primaryText : theme.primaryTextOnLight },
+                    ]}
+                  >
+                    {tier.badge}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.itemsGrid}>
+            {activeTier.items.map((item) => {
+              const owned = isItemOwned(item);
+              const equipped = isItemEquipped(item);
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.label}. ${equipped ? 'Equipped' : owned ? 'Tap to equip' : `Unlock for ${item.cost} stars`}`}
+                  onPress={() => handleGearPress(item)}
+                  style={[
+                    styles.itemCard,
+                    {
+                      backgroundColor: equipped ? theme.successSoft : theme.surface,
+                      borderColor: equipped ? theme.success : theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.itemIcon,
+                      { backgroundColor: item.tint(theme), borderColor: item.accent(theme) },
+                    ]}
+                  >
+                    <AppIcon name={item.icon} size={26} color={item.fg(theme)} />
+                  </View>
+                  <Text style={[typography.bodyBold, { color: theme.text, textAlign: 'center' }]}>
+                    {item.label}
+                  </Text>
+                  <Text
+                    style={[
+                      typography.caption,
+                      {
+                        color: equipped
+                          ? theme.successSoftText
+                          : owned
+                            ? theme.skyTextOnLight
+                            : theme.primaryTextOnLight,
+                      },
+                    ]}
+                  >
+                    {equipped ? 'Equipped' : owned ? 'Equip Free' : `${item.cost} ★`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.trustRow}>
+            <AppIcon name="shield" size={16} color={theme.textMuted} />
+            <Text style={[typography.caption, { color: theme.textMuted }]}>
+              100% earned with Learning Stars · Zero loot boxes
+            </Text>
+          </View>
         </View>
       ) : null}
 
-      {tab === 'outfits' ? (
-        <View style={styles.itemsGrid}>
-          {OUTFITS.map((outfit) => {
-            const owned = progress.ownedOutfits.includes(outfit.id);
-            const active = progress.equippedOutfit === outfit.id;
-            return (
-              <Pressable
-                key={outfit.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${outfit.label}. ${active ? 'Currently wearing' : owned ? 'Tap to equip' : `Unlock for ${outfit.cost} stars`}`}
-                onPress={() => handleOutfit(outfit)}
-                style={[
-                  styles.itemCard,
-                  {
-                    backgroundColor: theme.surface,
-                    borderColor: active ? theme.magic : theme.borderSubtle,
-                  },
-                ]}
-              >
-                <View style={[styles.itemIcon, { backgroundColor: outfit.color }]}>
-                  <AppIcon
-                    name={outfit.icon}
-                    size={26}
-                    color={outfit.id === 'star-hat' ? '#1E293B' : '#FFFFFF'}
-                  />
-                </View>
-                <Text style={[typography.bodyBold, { color: theme.text }]}>
-                  {outfit.label}
-                </Text>
-                <Text style={[typography.caption, { color: active ? theme.magic : theme.textMuted }]}>
-                  {active ? 'Wearing' : owned ? 'Equip' : `${outfit.cost} Stars`}
-                </Text>
-              </Pressable>
-            );
-          })}
+      {/* Treats Tab */}
+      {tab === 'treats' ? (
+        <View style={{ gap: spacing.sm + 2 }}>
+          <ClayButton
+            variant="primary"
+            size="lg"
+            icon="cookie"
+            label={
+              progress.ownedTreats['star-berry'] > 0
+                ? `Feed Star Berry (${progress.ownedTreats['star-berry']} Free!)`
+                : 'Feed Star Berry (25 Stars)'
+            }
+            fullWidth
+            onPress={() => handleFeed(TREATS[0])}
+          />
+          <View style={styles.itemsGrid}>
+            {TREATS.map((treat) => {
+              const owned = progress.ownedTreats[treat.id];
+              return (
+                <Pressable
+                  key={treat.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Feed ${treat.label}. ${owned > 0 ? `${owned} free owned` : `Costs ${treat.cost} stars`}`}
+                  onPress={() => handleFeed(treat)}
+                  style={[
+                    styles.itemCard,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: treat.id === 'star-berry' ? theme.success : theme.primaryLip,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.itemIcon,
+                      {
+                        backgroundColor:
+                          treat.id === 'star-berry' ? theme.successSoft : theme.primarySoft,
+                        borderColor:
+                          treat.id === 'star-berry' ? theme.success : theme.primaryLip,
+                      },
+                    ]}
+                  >
+                    <AppIcon
+                      name={treat.icon}
+                      size={28}
+                      color={
+                        treat.id === 'star-berry'
+                          ? theme.successTextOnLight
+                          : theme.primaryTextOnLight
+                      }
+                    />
+                  </View>
+                  <Text style={[typography.bodyBold, { color: theme.text }]}>
+                    {treat.label}
+                  </Text>
+                  <Text style={[typography.caption, { color: theme.successTextOnLight }]}>
+                    {owned > 0 ? `${owned} Free!` : `${treat.cost} ★`} · +{treat.happiness}%
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
       ) : null}
 
+      {/* Stickers Tab */}
       {tab === 'stickers' ? (
         progress.unlockedStickers.length === 0 ? (
           <View
@@ -468,7 +631,7 @@ export default function PetRoomScreen() {
           >
             <AppIcon name="sparkle" size={28} color={theme.magic} />
             <Text style={[typography.bodyBold, { color: theme.text, textAlign: 'center' }]}>
-              Trace a letter or hatch a Mystery Egg to earn your first sticker!
+              Trace a letter, reach a Safe Zone, or hatch a Mystery Egg to earn your first sticker!
             </Text>
           </View>
         ) : (
@@ -485,7 +648,7 @@ export default function PetRoomScreen() {
                     showToast(
                       placed
                         ? `Removed ${name} from wall.`
-                        : `Stuck ${name} onto Jiggy's Treehouse!`,
+                        : `Stuck ${name} onto the Treehouse!`,
                     );
                   }}
                   style={[
@@ -497,12 +660,7 @@ export default function PetRoomScreen() {
                   ]}
                 >
                   <AppIcon name="star" size={28} color={theme.primaryTextOnLight} />
-                  <Text
-                    style={[
-                      typography.labelMd,
-                      { color: theme.text, textAlign: 'center' },
-                    ]}
-                  >
+                  <Text style={[typography.labelMd, { color: theme.text, textAlign: 'center' }]}>
                     {name}
                   </Text>
                   <Text style={[typography.caption, { color: theme.textMuted }]}>
@@ -555,24 +713,53 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     overflow: 'hidden',
     position: 'relative',
-  },
-  heroImg: {
-    width: '100%',
-    height: 230,
-  },
-  outfitOverlayBadge: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 3,
-    alignItems: 'center',
+    minHeight: 244,
     justifyContent: 'center',
+  },
+  heroBgImg: {
+    ...StyleSheet.absoluteFill,
+  },
+  heroScrim: {
+    ...StyleSheet.absoluteFill,
+  },
+  heroCenter: {
+    alignItems: 'center',
+    padding: spacing.md,
+    gap: spacing.xs + 2,
+    zIndex: 2,
+  },
+  auraRing: {
+    width: 124,
+    height: 124,
+    borderRadius: 62,
+    borderWidth: 5,
+    padding: 4,
+    overflow: 'hidden',
+  },
+  heroBuddyImg: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 56,
+  },
+  equippedStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  equippedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
   },
   placedSticker: {
     position: 'absolute',
+    zIndex: 4,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
@@ -586,22 +773,33 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
-  outfitTag: {
-    position: 'absolute',
-    bottom: 12,
-    left: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
-  },
   toast: {
     borderRadius: radius.lg,
     borderWidth: 2,
     padding: spacing.sm + 2,
+  },
+  buddySection: {
+    gap: spacing.xs + 2,
+  },
+  buddyStrip: {
+    gap: spacing.sm,
+    paddingVertical: 2,
+  },
+  buddyPill: {
+    minWidth: 74,
+    minHeight: 82,
+    borderRadius: radius.lg,
+    borderWidth: 2,
+    borderBottomWidth: 4,
+    padding: spacing.xs + 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  buddyThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
   },
   metersRow: {
     flexDirection: 'row',
@@ -637,10 +835,24 @@ const styles = StyleSheet.create({
   },
   shelfTabBtn: {
     flex: 1,
-    minHeight: 44,
+    minHeight: touchTarget.min,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  tierRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  tierPill: {
+    flex: 1,
+    minHeight: touchTarget.min,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   itemsGrid: {
     flexDirection: 'row',
@@ -650,17 +862,20 @@ const styles = StyleSheet.create({
   itemCard: {
     width: '47%',
     flexGrow: 1,
+    minHeight: 132,
     borderRadius: radius.lg,
     borderWidth: 2,
     borderBottomWidth: 5,
     padding: spacing.md,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
   },
   itemIcon: {
     width: 56,
     height: 56,
     borderRadius: radius.lg,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -670,5 +885,12 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     alignItems: 'center',
     gap: spacing.sm,
+  },
+  trustRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 4,
   },
 });

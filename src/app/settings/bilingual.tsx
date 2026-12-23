@@ -17,7 +17,7 @@ import {
   type SupportedLanguage,
 } from '@/services/audio';
 import { selectActiveProgress, useAppStore } from '@/store/useAppStore';
-import { clay, getDyslexiaTextStyle, getThemePalette, radius, spacing, typography } from '@/theme/tokens';
+import { clay, getDyslexiaTextStyle, getThemePalette, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 
 const ALL_LANGS: SupportedLanguage[] = ['en', 'hi', 'kn', 'ta', 'te', 'es'];
 
@@ -89,7 +89,7 @@ export default function BilingualBridgeScreen() {
           accessibilityLabel="Back"
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/map'))}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -113,7 +113,7 @@ export default function BilingualBridgeScreen() {
       >
         <Image
           source={STITCH_IMAGES.jiggyHeadphones}
-          style={styles.heroImg}
+          style={[styles.heroImg, { borderColor: theme.surface }]}
           contentFit="cover"
         />
         <View style={{ flex: 1, gap: 4 }}>
@@ -175,7 +175,7 @@ export default function BilingualBridgeScreen() {
               setCardIdx((i) => (i - 1 + BILINGUAL_DECK.length) % BILINGUAL_DECK.length);
             }}
             contentStyle={styles.iconCap}
-            style={{ width: 52 }}
+            style={{ width: 56 }}
           >
             <AppIcon name="back" size={22} color={theme.text} />
           </ClayButton>
@@ -214,7 +214,7 @@ export default function BilingualBridgeScreen() {
               setCardIdx((i) => (i + 1) % BILINGUAL_DECK.length);
             }}
             contentStyle={styles.iconCap}
-            style={{ width: 52 }}
+            style={{ width: 56 }}
           >
             <AppIcon name="chevronRight" size={22} color={theme.text} />
           </ClayButton>
@@ -320,7 +320,6 @@ const styles = StyleSheet.create({
     height: 96,
     borderRadius: radius.lg,
     borderWidth: 3,
-    borderColor: '#FFFFFF',
   },
   card: {
     borderRadius: radius.xl,
@@ -338,13 +337,13 @@ const styles = StyleSheet.create({
   },
   langLabelHit: {
     flex: 1,
-    minHeight: 44,
+    minHeight: touchTarget.min,
     justifyContent: 'center',
   },
   speakerMini: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: touchTarget.min,
+    height: touchTarget.min,
+    borderRadius: touchTarget.min / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },

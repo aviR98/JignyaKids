@@ -90,6 +90,7 @@ export default function ParentalConsentScreen() {
             ageBand: pendingDraft.ageBand,
             ageYears: pendingDraft.ageYears,
             focus: pendingDraft.focus,
+            languageMode: pendingDraft.languageMode,
           });
         } else {
           completeOnboarding({
@@ -99,6 +100,7 @@ export default function ParentalConsentScreen() {
             ageBand: pendingDraft.ageBand,
             ageYears: pendingDraft.ageYears,
             focus: pendingDraft.focus,
+            languageMode: pendingDraft.languageMode,
           });
         }
         router.replace('/(tabs)/map');
@@ -142,6 +144,7 @@ export default function ParentalConsentScreen() {
           ageBand: pendingDraft.ageBand,
           ageYears: pendingDraft.ageYears,
           focus: pendingDraft.focus,
+          languageMode: pendingDraft.languageMode,
         });
       }
       router.replace('/(tabs)/map');
@@ -177,7 +180,7 @@ export default function ParentalConsentScreen() {
           accessibilityLabel="Back"
           onPress={safeGoBack}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -254,7 +257,7 @@ export default function ParentalConsentScreen() {
               Saves stars, siblings &amp; SM-2 review history on this device only (SQLite/MMKV). Turn off anytime to halt writes immediately.
             </Text>
           </View>
-          <Host matchContents seedColor="#2ECC71">
+          <Host matchContents seedColor={theme.success}>
             <Switch
               value={consentFlags.saveLocalProgress}
               onValueChange={(v) => {
@@ -278,7 +281,7 @@ export default function ParentalConsentScreen() {
               Disabled in V1 — RECORD_AUDIO permission stripped at build time.
             </Text>
           </View>
-          <Host matchContents seedColor="#2ECC71">
+          <Host matchContents seedColor={theme.success}>
             <Switch value={false} disabled onValueChange={() => {}} />
           </Host>
         </View>
@@ -292,7 +295,7 @@ export default function ParentalConsentScreen() {
               Optional, unchecked by default · Zero third-party ad tracking.
             </Text>
           </View>
-          <Host matchContents seedColor="#2ECC71">
+          <Host matchContents seedColor={theme.success}>
             <Switch
               value={consentFlags.contextualUpdates}
               onValueChange={(v) => setConsentFlags({ contextualUpdates: v })}

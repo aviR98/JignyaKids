@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '@/components/app-icon';
 import { ClayButton } from '@/components/clay-button';
 import { useAppStore } from '@/store/useAppStore';
-import { getDyslexiaTextStyle, getThemePalette, radius, spacing, typography } from '@/theme/tokens';
+import { calmPalette, getDyslexiaTextStyle, getThemePalette, palette, radius, spacing, typography } from '@/theme/tokens';
 
 /**
  * Neurodiverse-Friendly Sensory & Focus Controls.
@@ -46,7 +46,7 @@ export default function CalmFocusModeScreen() {
           accessibilityLabel="Back"
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/map'))}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -72,38 +72,38 @@ export default function CalmFocusModeScreen() {
           style={[
             styles.previewCard,
             {
-              backgroundColor: '#FFF9F0',
-              borderColor: !calmFocusMode ? '#E09F00' : '#CBD5E1',
+              backgroundColor: palette.canvasWarm,
+              borderColor: !calmFocusMode ? palette.primaryLip : palette.borderSubtle,
             },
           ]}
         >
-          <Text style={[typography.caption, { color: '#1E293B' }]}>Standard Toy-Box</Text>
-          <View style={[styles.previewBadge, { backgroundColor: '#FFD000' }]}>
-            <AppIcon name="bolt" size={18} color="#1E293B" />
-            <Text style={[typography.heading, { color: '#1E293B' }]}>4 + 3</Text>
+          <Text style={[typography.caption, { color: palette.text }]}>Standard Toy-Box</Text>
+          <View style={[styles.previewBadge, { backgroundColor: palette.primary }]}>
+            <AppIcon name="bolt" size={18} color={palette.text} />
+            <Text style={[typography.heading, { color: palette.text }]}>4 + 3</Text>
           </View>
-          <Text style={[typography.caption, { color: '#475569' }]}>Bright &amp; Bouncy</Text>
+          <Text style={[typography.caption, { color: palette.textMuted }]}>Bright &amp; Bouncy</Text>
         </View>
 
         <View
           style={[
             styles.previewCard,
             {
-              backgroundColor: '#F5F2EC',
-              borderColor: calmFocusMode ? '#5B9673' : '#CBD5E1',
+              backgroundColor: calmPalette.canvasWarm,
+              borderColor: calmFocusMode ? calmPalette.successLip : calmPalette.borderSubtle,
             },
           ]}
         >
-          <Text style={[typography.caption, { color: '#1E293B' }]}>
+          <Text style={[typography.caption, { color: calmPalette.text }]}>
             Calm Focus {calmFocusMode ? '(Active)' : ''}
           </Text>
-          <View style={[styles.previewBadge, { backgroundColor: '#E1EFE6' }]}>
-            <AppIcon name="calm" size={18} color="#234A34" />
-            <Text style={[typography.heading, { color: '#1E293B', letterSpacing: 1.5 }]}>
+          <View style={[styles.previewBadge, { backgroundColor: calmPalette.successSoft }]}>
+            <AppIcon name="calm" size={18} color={calmPalette.successTextOnLight} />
+            <Text style={[typography.heading, { color: calmPalette.text, letterSpacing: 1.5 }]}>
               4 + 3
             </Text>
           </View>
-          <Text style={[typography.caption, { color: '#4E5C6B' }]}>Soft &amp; Unhurried</Text>
+          <Text style={[typography.caption, { color: calmPalette.textMuted }]}>Soft &amp; Unhurried</Text>
         </View>
       </View>
 
@@ -210,7 +210,7 @@ function ToggleRow({
         </Text>
         <Text style={[typography.caption, { color: mutedColor }]}>{subtitle}</Text>
       </View>
-      <Host matchContents seedColor="#2ECC71">
+      <Host matchContents seedColor={palette.success}>
         <Switch value={value} onValueChange={onChange} />
       </Host>
     </View>
