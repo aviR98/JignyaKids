@@ -113,6 +113,7 @@ export default function RootLayout() {
         <Stack.Screen name="parent/offline-status" />
         <Stack.Screen name="parent/share-hub" />
         <Stack.Screen name="parent/consent" />
+        <Stack.Screen name="(dev)/character-showcase" />
         <Stack.Screen name="+not-found" />
       </Stack>
       <BedtimeOverlay />

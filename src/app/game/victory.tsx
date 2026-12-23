@@ -1,12 +1,15 @@
 import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { getCharacterConfig } from '@/characters/characterConfig';
 import { AppIcon } from '@/components/app-icon';
+import { BuddyLottieFallback } from '@/components/BuddyLottieFallback';
 import { ClayButton } from '@/components/clay-button';
+import { CompassionMoment } from '@/components/CompassionMoment';
 import { ConfettiBurst } from '@/components/confetti-burst';
-import { JiggyMascot } from '@/components/jiggy-mascot';
+import { SpeakerButton } from '@/components/speaker-button';
 import { stopSpeech } from '@/services/audio';
 import { selectActiveProgress, useAppStore } from '@/store/useAppStore';
 import {
@@ -40,6 +43,14 @@ export default function VictoryCelebrationScreen() {
   }, []);
 
   const hasResult = lastVictory !== null;
+  const victoryBuddyId = lastVictory?.buddyId ?? progress.selectedWardrobeBuddy ?? 'jiggy';
+  const victoryConfig = getCharacterConfig(victoryBuddyId);
+  const [compassionDone, setCompassionDone] = useState(false);
+  const showCompassion = Boolean(lastVictory?.triggerCompassion && !compassionDone);
+  const animalFact =
+    victoryConfig.pedagogy.animalFacts[
+      (progress.lessonsCompletedCount ?? 0) % victoryConfig.pedagogy.animalFacts.length
+    ];
 
   return (
     <ScrollView
@@ -59,7 +70,11 @@ export default function VictoryCelebrationScreen() {
           <AppIcon name="star" size={56} color={theme.primary} />
           <AppIcon name="star" size={40} color={theme.primaryLip} />
         </View>
-        <JiggyMascot mood={hasResult ? 'celebrate' : 'happy'} size="xl" circular />
+        <BuddyLottieFallback
+          characterId={victoryBuddyId}
+          animation={hasResult ? 'victory' : 'idle'}
+          size={184}
+        />
       </View>
 
       <Text
@@ -155,6 +170,54 @@ export default function VictoryCelebrationScreen() {
           </Text>
         </View>
       )}
+
+      {hasResult ? (
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: theme.skySoft, borderColor: theme.sky },
+          ]}
+        >
+          <View style={styles.levelHead}>
+            <Text style={[typography.heading, { color: theme.skySoftText }]}>
+              Real {victoryConfig.species} Fact
+            </Text>
+            <SpeakerButton compact text={animalFact} />
+          </View>
+          <Text
+            style={[
+              typography.body,
+              getDyslexiaTextStyle(dyslexiaSpacing, 22),
+              { color: theme.skySoftText },
+            ]}
+          >
+            {animalFact}
+          </Text>
+        </View>
+      ) : null}
+
+      {showCompassion ? (
+        <CompassionMoment
+          characterId={victoryBuddyId}
+          questIndex={Math.floor((progress.lessonsCompletedCount ?? 0) / 3)}
+          onComplete={() => setCompassionDone(true)}
+        />
+      ) : null}
+
+      <ClayButton
+        variant="sky"
+        size="lg"
+        icon="pets"
+        label={`Visit ${victoryConfig.name} in 3D`}
+        fullWidth
+        onPress={() => {
+          clearLastVictory();
+          router.push({
+            pathname: '/(tabs)/pet-room',
+            params: { character: victoryBuddyId },
+          });
+        }}
+      />
 
       <ClayButton
         variant="success"

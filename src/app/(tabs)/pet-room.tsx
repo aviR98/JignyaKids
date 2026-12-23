@@ -1,22 +1,24 @@
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withSequence,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import { useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { getCharacterConfig } from '@/characters/characterConfig';
 import { AppIcon, type AppIconName } from '@/components/app-icon';
+import { BuddyCanvas } from '@/components/BuddyCanvas';
+import { BuddyStage } from '@/components/BuddyStage';
 import { ClayButton } from '@/components/clay-button';
+import { RealFriendReveal } from '@/components/RealFriendReveal';
 import { SpeakerButton } from '@/components/speaker-button';
-import { BUDDY_ROSTER, getBuddySpec } from '@/constants/buddies';
+import { BUDDY_ROSTER, getBuddySpec, normalizeBuddyId } from '@/constants/buddies';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
 import {
   DEFAULT_BUDDY_LOADOUT,
@@ -25,12 +27,15 @@ import {
   type GearSlot,
   type WardrobeItem,
 } from '@/constants/wardrobe';
-import { stopSpeech } from '@/services/audio';
+import { useBuddyAnimation } from '@/hooks/useBuddyAnimation';
+import { speakPrompt, stopSpeech } from '@/services/audio';
 import {
   selectActiveProgress,
   useAppStore,
   type TreatId,
 } from '@/store/useAppStore';
+import { useEffectiveCalmFocus } from '@/store/useChildStore';
+import { buddyClayColors } from '@/theme/buddyColors';
 import {
   clay,
   getThemePalette,
@@ -54,6 +59,49 @@ const TREATS: readonly {
   { id: 'honey-cone', label: 'Honey Cone', cost: 50, happiness: 22, fullness: 30, icon: 'sparkle' },
 ];
 
+function DockActionButton({
+  testID,
+  label,
+  icon,
+  bg,
+  border,
+  fg,
+  buddyName,
+  onPress,
+}: {
+  testID: string;
+  label: string;
+  icon: AppIconName;
+  bg: string;
+  border: string;
+  fg: string;
+  buddyName: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${buddyName}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.dockBtn,
+        {
+          backgroundColor: bg,
+          borderColor: border,
+          opacity: pressed ? 0.82 : 1,
+          transform: [{ scale: pressed ? 0.95 : 1 }],
+        },
+      ]}
+    >
+      <AppIcon name={icon} size={20} color={fg} />
+      <Text numberOfLines={1} style={[typography.caption, { color: fg }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 /**
  * Jiggy & Friends Care Treehouse + 10-Buddy 4-Tier Star Wardrobe (Stitch 4 & 24):
  * - 100% earned via Learning Stars (zero real money, zero loot boxes, zero Pro locks).
@@ -63,22 +111,49 @@ const TREATS: readonly {
  */
 export default function PetRoomScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const { height: windowHeight } = useWindowDimensions();
+  const { character: routeCharacter } = useLocalSearchParams<{ character?: string }>();
   const calmFocusMode = useAppStore((s) => s.calmFocusMode);
+  const effectiveCalm = useEffectiveCalmFocus();
   const progress = useAppStore(selectActiveProgress);
   const feedJiggy = useAppStore((s) => s.feedJiggy);
+  const recordBuddyCare = useAppStore((s) => s.recordBuddyCare);
   const setSelectedWardrobeBuddy = useAppStore((s) => s.setSelectedWardrobeBuddy);
   const buyOrEquipGear = useAppStore((s) => s.buyOrEquipGear);
   const togglePlaceSticker = useAppStore((s) => s.togglePlaceSticker);
-  const systemReduced = useReducedMotion();
   const theme = getThemePalette(calmFocusMode);
 
   const [tab, setTab] = useState<ShelfTab>('wardrobe');
   const [gearSlot, setGearSlot] = useState<GearSlot>('hat');
   const [toast, setToast] = useState<string | null>(null);
+  const [factState, setFactState] = useState<{ buddyId: string; idx: number }>({
+    buddyId: 'jiggy',
+    idx: 0,
+  });
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
+  const [isTouching3D, setIsTouching3D] = useState(false);
+  const [isNapping, setIsNapping] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [presetYaw, setPresetYaw] = useState<number | null>(null);
+  const [presetSeq, setPresetSeq] = useState(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bounce = useSharedValue(1);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const soundEnabled = useAppStore((s) => s.soundEnabled);
 
-  const activeBuddy = getBuddySpec(progress.selectedWardrobeBuddy ?? 'jiggy');
+  const selectedBuddyId = useAppStore((s) => selectActiveProgress(s).selectedWardrobeBuddy ?? 'jiggy');
+  const activeBuddy = getBuddySpec(selectedBuddyId);
+  const factIndex = factState.buddyId === activeBuddy.id ? factState.idx : 0;
+  const activeConfig = getCharacterConfig(activeBuddy.id);
+  const {
+    current: buddyAnimCurrent,
+    play: buddyPlay,
+    handleAnimationEnd: buddyOnEnd,
+    reset: buddyReset,
+  } = useBuddyAnimation(activeBuddy.id, {
+    calmFocus: effectiveCalm,
+    bedtimeMode: isNapping,
+  });
   const loadout = progress.equippedByBuddy?.[activeBuddy.id] ?? DEFAULT_BUDDY_LOADOUT;
   const activeTier = WARDROBE_TIERS.find((t) => t.slot === gearSlot) ?? WARDROBE_TIERS[0];
 
@@ -87,20 +162,49 @@ export default function PetRoomScreen() {
   const auraItem = findWardrobeItem('aura', loadout.aura);
   const colorThemeItem = findWardrobeItem('theme', loadout.theme);
 
+  useEffect(() => {
+    if (routeCharacter) {
+      setSelectedWardrobeBuddy(normalizeBuddyId(routeCharacter));
+    }
+  }, [routeCharacter, setSelectedWardrobeBuddy]);
+
   useFocusEffect(
     useCallback(() => {
+      setIsScreenFocused(true);
       return () => {
+        setIsScreenFocused(false);
+        setIsTouching3D(false);
         void stopSpeech();
       };
     }, []),
   );
 
   useEffect(() => {
+    navigation.setOptions({
+      tabBarStyle: isFullscreen ? { display: 'none' } : undefined,
+    });
     return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      cancelAnimation(bounce);
+      navigation.setOptions({ tabBarStyle: undefined });
     };
-  }, [bounce]);
+  }, [isFullscreen, navigation]);
+
+  useEffect(() => {
+    return () => {
+      setIsTouching3D(false);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    setIsTouching3D(false);
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      }
+      return next;
+    });
+  }, []);
 
   const showToast = (msg: string) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -108,19 +212,33 @@ export default function PetRoomScreen() {
     toastTimerRef.current = setTimeout(() => setToast(null), 2400);
   };
 
-  const triggerBounce = () => {
-    if (calmFocusMode || systemReduced) return;
-    bounce.set(
-      withSequence(
-        withTiming(1.04, { duration: 120 }),
-        withSpring(1, { duration: 280, dampingRatio: 0.65 }),
-      ),
-    );
+  const triggerBounce = (celebrate = false) => {
+    setIsNapping(false);
+    buddyPlay(celebrate ? 'victory' : 'tap_react');
   };
 
-  const heroAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: bounce.get() }],
-  }));
+  const handleStagePlayAnimation = useCallback(
+    (next: Parameters<typeof buddyPlay>[0]) => {
+      if (next !== 'sleepy_calm') {
+        setIsNapping(false);
+      }
+      buddyPlay(next);
+      if (next === 'victory') {
+        const cfg = getCharacterConfig(normalizeBuddyId(selectedBuddyId));
+        if (cfg.voice.encouragement.length > 0) {
+          const lines = cfg.voice.encouragement;
+          const line = lines[Math.floor(Math.random() * lines.length)];
+          void speakPrompt(line, {
+            language: 'en',
+            soundEnabled,
+            rate: cfg.voice.ttsRate * (effectiveCalm ? 0.85 : 1),
+            pitch: cfg.voice.ttsPitch,
+          });
+        }
+      }
+    },
+    [buddyPlay, selectedBuddyId, effectiveCalm, soundEnabled],
+  );
 
   const isItemOwned = (item: WardrobeItem): boolean => {
     if (item.cost === 0) return true;
@@ -141,7 +259,7 @@ export default function PetRoomScreen() {
     const owned = isItemOwned(item);
     const ok = buyOrEquipGear(item.slot, item.id, item.cost, activeBuddy.id);
     if (ok) {
-      triggerBounce();
+      triggerBounce(!owned);
       showToast(
         owned
           ? `${activeBuddy.name} equipped ${item.label}!`
@@ -155,7 +273,7 @@ export default function PetRoomScreen() {
   const handleFeed = (treat: (typeof TREATS)[number]) => {
     const res = feedJiggy(treat.id, treat.cost, treat.happiness, treat.fullness);
     if (res.ok) {
-      triggerBounce();
+      triggerBounce(true);
       showToast(
         res.usedOwned
           ? `Yum! Used 1 free ${treat.label}! +${treat.happiness}% Happy`
@@ -166,142 +284,428 @@ export default function PetRoomScreen() {
     }
   };
 
-  const stageBg = colorThemeItem ? colorThemeItem.tint(theme) : theme.surface;
+  const handleCare = () => {
+    setIsNapping(false);
+    buddyPlay('head_pat');
+    recordBuddyCare(activeBuddy.id);
+    const line = activeConfig.voice.careThankYou;
+    void speakPrompt(line, {
+      language: 'en',
+      soundEnabled,
+      rate: activeConfig.voice.ttsRate * (effectiveCalm ? 0.85 : 1),
+      pitch: activeConfig.voice.ttsPitch,
+    });
+    showToast(`${activeBuddy.name}: ${line}`);
+  };
+
+  const handleTickle = () => {
+    setIsNapping(false);
+    buddyPlay('belly_tickle');
+    const line = activeConfig.voice.zoneLines.belly;
+    void speakPrompt(line, {
+      language: 'en',
+      soundEnabled,
+      rate: activeConfig.voice.ttsRate * (effectiveCalm ? 0.85 : 1),
+      pitch: activeConfig.voice.ttsPitch,
+    });
+    showToast(`${activeBuddy.name}: ${line}`);
+  };
+
+  const handleSnackPlay = () => {
+    setIsNapping(false);
+    const res = feedJiggy(TREATS[0].id, TREATS[0].cost, TREATS[0].happiness, TREATS[0].fullness);
+    buddyPlay('eat_treat');
+    if (res.ok) {
+      showToast(
+        res.usedOwned
+          ? `Nom nom! Free ${TREATS[0].label}! +${TREATS[0].happiness}% Happy`
+          : `Nom nom! ${activeBuddy.name} loved the ${TREATS[0].label}!`,
+      );
+    } else {
+      showToast(`Gentle berry nibble! Play a puzzle for more Star Berries.`);
+    }
+  };
+
+  const handleDanceSpin = () => {
+    setIsNapping(false);
+    buddyPlay('dance_spin');
+    setPresetYaw((prev) => (prev ?? 0) + Math.PI * 2);
+    setPresetSeq((n) => n + 1);
+    showToast(`Woohoo! Watch ${activeBuddy.name} spin 360°!`);
+  };
+
+  const handleSleepy = () => {
+    if (!isNapping) {
+      // Setting isNapping drives defaultIdle === 'sleepy_calm' without a stuck override.
+      setIsNapping(true);
+      const yawnLine = 'Yaaawn… goodnight! Time for a cozy nap.';
+      void speakPrompt(yawnLine, {
+        language: 'en',
+        soundEnabled,
+        rate: Math.max(0.72, activeConfig.voice.ttsRate * 0.8),
+        pitch: activeConfig.voice.ttsPitch,
+      });
+      showToast(`Shh… cozy sleepy time for ${activeBuddy.name}.`);
+    } else {
+      setIsNapping(false);
+      buddyPlay('tap_react');
+      const wakeLine = `Good morning! ${activeBuddy.name} is awake and ready to play!`;
+      void speakPrompt(wakeLine, {
+        language: 'en',
+        soundEnabled,
+        rate: activeConfig.voice.ttsRate * (effectiveCalm ? 0.85 : 1),
+        pitch: activeConfig.voice.ttsPitch,
+      });
+      showToast(wakeLine);
+    }
+  };
+
+  const handleSelectBuddy = (buddyId: typeof activeBuddy.id) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+    buddyReset();
+    setIsNapping(false);
+    setSelectedWardrobeBuddy(buddyId);
+    setFactState({ buddyId, idx: 0 });
+    setPresetYaw(0);
+    setPresetSeq((n) => n + 1);
+  };
+
+  const fullscreenCanvasHeight = Math.max(380, windowHeight - insets.top - insets.bottom - 220);
+
+  const renderDock = () => (
+    <View style={styles.actionDock}>
+      <DockActionButton
+        testID="buddy-action-pet"
+        label="Pet"
+        icon="heart"
+        bg={theme.playSoft}
+        border={theme.play}
+        fg={theme.playSoftText}
+        buddyName={activeBuddy.name}
+        onPress={handleCare}
+      />
+      <DockActionButton
+        testID="buddy-action-tickle"
+        label="Tickle"
+        icon="sparkle"
+        bg={theme.primarySoft}
+        border={theme.primaryLip}
+        fg={theme.primaryText}
+        buddyName={activeBuddy.name}
+        onPress={handleTickle}
+      />
+      <DockActionButton
+        testID="buddy-action-snack"
+        label="Snack"
+        icon="cookie"
+        bg={theme.successSoft}
+        border={theme.success}
+        fg={theme.successSoftText}
+        buddyName={activeBuddy.name}
+        onPress={handleSnackPlay}
+      />
+      <DockActionButton
+        testID="buddy-action-spin"
+        label="Spin"
+        icon="refresh"
+        bg={theme.skySoft}
+        border={theme.sky}
+        fg={theme.skySoftText}
+        buddyName={activeBuddy.name}
+        onPress={handleDanceSpin}
+      />
+      <DockActionButton
+        testID="buddy-action-sleep"
+        label={isNapping ? 'Wake' : 'Nap'}
+        icon={isNapping ? 'sun' : 'moon'}
+        bg={isNapping ? theme.primary : theme.magicSoft}
+        border={isNapping ? theme.primaryLip : theme.magic}
+        fg={isNapping ? theme.primaryText : theme.magicSoftText}
+        buddyName={activeBuddy.name}
+        onPress={handleSleepy}
+      />
+    </View>
+  );
+
+  const currentFact =
+    activeConfig.pedagogy.animalFacts[factIndex % activeConfig.pedagogy.animalFacts.length];
+
+  const stageBackgroundColor = effectiveCalm
+    ? undefined
+    : colorThemeItem
+      ? colorThemeItem.tint(theme)
+      : undefined;
   const stageBorder = auraItem ? auraItem.accent(theme) : colorThemeItem ? colorThemeItem.accent(theme) : theme.borderSubtle;
+  const fsBg = isNapping
+    ? buddyClayColors.stage.napNightTop
+    : effectiveCalm
+      ? buddyClayColors.stage.calmBg
+      : (stageBackgroundColor ?? buddyClayColors.stage.sunnyTop);
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: theme.canvasWarm }}
-      contentContainerStyle={[
-        styles.content,
-        {
-          paddingTop: insets.top + spacing.md,
-          paddingBottom: 120 + insets.bottom,
-        },
-      ]}
+      ref={scrollRef}
+      scrollEnabled={!isTouching3D && !isFullscreen}
+      showsVerticalScrollIndicator={!isFullscreen}
+      style={{ flex: 1, backgroundColor: isFullscreen ? fsBg : theme.canvasWarm }}
+      contentContainerStyle={
+        isFullscreen
+          ? [
+              styles.fullscreenRoot,
+              {
+                backgroundColor: fsBg,
+                paddingTop: insets.top + spacing.sm,
+                paddingBottom: insets.bottom + spacing.md,
+              },
+            ]
+          : [
+              styles.content,
+              {
+                paddingTop: insets.top + spacing.md,
+                paddingBottom: 120 + insets.bottom,
+              },
+            ]
+      }
     >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.titleRow}>
-          <AppIcon name="home" size={22} color={theme.playTextOnLight} />
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            style={[
-              typography.title,
-              { color: theme.text, fontSize: 20, lineHeight: 26, flexShrink: 1 },
-            ]}
-          >
-            Buddy Wardrobe
-          </Text>
-        </View>
-        <View style={styles.headerRight}>
-          <View
-            style={[
-              styles.starPill,
-              { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
-            ]}
-          >
-            <AppIcon name="star" size={16} color={theme.primaryTextOnLight} />
-            <Text style={[typography.labelMd, { color: theme.primaryText, fontVariant: ['tabular-nums'] }]}>
-              {progress.stars}
+      {isFullscreen ? (
+        <View style={styles.fullscreenHeader}>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[
+                typography.title,
+                {
+                  color: isNapping ? buddyClayColors.pureWhite : theme.text,
+                  fontSize: 20,
+                  lineHeight: 24,
+                },
+              ]}
+            >
+              {activeBuddy.name}
+            </Text>
+            <Text
+              style={[
+                typography.caption,
+                {
+                  color: isNapping ? buddyClayColors.stage.napBubbleLavender : theme.textMuted,
+                },
+              ]}
+            >
+              {isNapping ? 'Cozy Nap Mode · Tap Wake to play!' : `${activeBuddy.trait} · Drag to spin 360°`}
             </Text>
           </View>
-          <SpeakerButton
-            compact
-            text={`Welcome to the Buddy Wardrobe! You have ${progress.stars} stars. Customize ${activeBuddy.name} with hats, outfits, auras, and themes!`}
-          />
-        </View>
-      </View>
-
-      {/* Interactive Hero Stage with Live Buddy + 3-Slot Badges + Aura Ring + Stickers */}
-      <Animated.View
-        style={[
-          styles.heroCard,
-          heroAnimStyle,
-          {
-            backgroundColor: stageBg,
-            borderColor: stageBorder,
-            boxShadow: calmFocusMode ? undefined : clay.cardShadow,
-          },
-        ]}
-      >
-        <Image
-          source={STITCH_IMAGES.jiggyTreehouse}
-          style={styles.heroBgImg}
-          contentFit="cover"
-        />
-        <View style={[styles.heroScrim, { backgroundColor: theme.scrim }]} />
-
-        {/* Placed Stickers */}
-        {progress.placedStickers.map((st) => (
           <Pressable
-            key={st.name}
+            testID="exit-fullscreen-btn"
             accessibilityRole="button"
-            accessibilityLabel={`Remove sticker ${st.name}`}
-            onPress={() => {
-              togglePlaceSticker(st.name);
-              showToast(`Moved ${st.name} back to sticker shelf.`);
-            }}
+            accessibilityLabel="Exit full screen playroom"
+            onPress={handleToggleFullscreen}
             style={[
-              styles.placedSticker,
-              {
-                left: `${Math.round(st.xPct * 100) - 10}%`,
-                top: `${Math.round(st.yPct * 100) - 8}%`,
-                backgroundColor: theme.primarySoft,
-                borderColor: theme.primaryLip,
-              },
+              styles.exitFsBtn,
+              { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
             ]}
           >
-            <AppIcon name="star" size={14} color={theme.primaryTextOnLight} />
-            <Text numberOfLines={1} style={[styles.placedLabel, { color: theme.primaryText }]}>
-              {st.name}
-            </Text>
+            <AppIcon name="fullscreenExit" size={20} color={theme.text} />
+            <Text style={[typography.labelMd, { color: theme.text }]}>Exit</Text>
           </Pressable>
-        ))}
-
-        <View style={styles.heroCenter}>
-          <View
-            style={[
-              styles.auraRing,
-              {
-                backgroundColor: auraItem ? auraItem.tint(theme) : activeBuddy.accentBg(theme),
-                borderColor: auraItem ? auraItem.accent(theme) : theme.surface,
-              },
-            ]}
-          >
-            <Image
-              source={STITCH_IMAGES[activeBuddy.stickerKey]}
-              style={styles.heroBuddyImg}
-              contentFit="cover"
+        </View>
+      ) : (
+        /* Header */
+        <View style={styles.header}>
+          <View style={styles.titleRow}>
+            <AppIcon name="home" size={22} color={theme.playTextOnLight} />
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                typography.title,
+                { color: theme.text, fontSize: 20, lineHeight: 26, flexShrink: 1 },
+              ]}
+            >
+              Buddy Wardrobe
+            </Text>
+          </View>
+          <View style={styles.headerRight}>
+            <View
+              style={[
+                styles.starPill,
+                { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
+              ]}
+            >
+              <AppIcon name="star" size={16} color={theme.primaryTextOnLight} />
+              <Text style={[typography.labelMd, { color: theme.primaryText, fontVariant: ['tabular-nums'] }]}>
+                {progress.stars}
+              </Text>
+            </View>
+            <SpeakerButton
+              compact
+              text={`Welcome to the Buddy Wardrobe! You have ${progress.stars} stars. Customize ${activeBuddy.name} with hats, outfits, auras, and themes!`}
             />
           </View>
-          <Text style={[typography.heading, { color: theme.onAccent }]}>
-            {activeBuddy.name} · {activeBuddy.trait}
-          </Text>
+        </View>
+      )}
 
-          <View style={styles.equippedStrip}>
-            {[hatItem, outfitItem, auraItem]
-              .filter((x): x is WardrobeItem => Boolean(x))
-              .map((item) => (
-                <View
-                  key={`${item.slot}-${item.id}`}
+      {/* Single persistent 3D Hero Stage (inline card ↔ fullscreen overlay, never unmounts) */}
+      <View
+        style={
+          isFullscreen
+            ? styles.fullscreenStageWrap
+            : [
+                styles.heroCard,
+                {
+                  borderColor: stageBorder,
+                  boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+                },
+              ]
+        }
+      >
+        {/* Placed Stickers (inline view) */}
+        {!isFullscreen
+          ? progress.placedStickers.map((st) => (
+              <Pressable
+                key={st.name}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove sticker ${st.name}`}
+                onPress={() => {
+                  togglePlaceSticker(st.name);
+                  showToast(`Moved ${st.name} back to sticker shelf.`);
+                }}
+                style={[
+                  styles.placedSticker,
+                  {
+                    left: `${Math.round(st.xPct * 100) - 10}%`,
+                    top: `${Math.round(st.yPct * 100) - 8}%`,
+                    backgroundColor: theme.primarySoft,
+                    borderColor: theme.primaryLip,
+                  },
+                ]}
+              >
+                <AppIcon name="star" size={14} color={theme.primaryTextOnLight} />
+                <Text numberOfLines={1} style={[styles.placedLabel, { color: theme.primaryText }]}>
+                  {st.name}
+                </Text>
+              </Pressable>
+            ))
+          : null}
+
+        <BuddyStage
+          characterId={activeBuddy.id}
+          animation={buddyAnimCurrent}
+          calmFocus={effectiveCalm}
+          onCare={handleCare}
+          onPlayAnimation={handleStagePlayAnimation}
+          onAnimationEnd={buddyOnEnd}
+          render3D={
+            isScreenFocused
+              ? (stageProps) => (
+                  <BuddyCanvas
+                    characterId={activeBuddy.id}
+                    animation={stageProps.animation}
+                    calmFocus={stageProps.calmFocus}
+                    speechPulse={stageProps.speechPulse}
+                    onTap={stageProps.onTap}
+                    onZoneTap={stageProps.onZoneTap}
+                    onAnimationEnd={stageProps.onAnimationEnd}
+                    paused={!isScreenFocused}
+                    height={isFullscreen ? fullscreenCanvasHeight : 318}
+                    stageBackgroundColor={stageBackgroundColor}
+                    auraColor={auraItem ? auraItem.accent(theme) : activeConfig.palette.accent}
+                    equippedLoadout={loadout}
+                    presetYaw={presetYaw}
+                    presetSeq={presetSeq}
+                    napMode={isNapping}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={handleToggleFullscreen}
+                    onInteractionChange={setIsTouching3D}
+                  />
+                )
+              : undefined
+          }
+        />
+
+        {!isFullscreen ? (
+          <View
+            style={[
+              styles.stageFooterBar,
+              { backgroundColor: theme.surface, borderTopColor: theme.borderSubtle },
+            ]}
+          >
+            <Text style={[typography.labelMd, { color: theme.text }]}>
+              {activeBuddy.name} · {activeBuddy.trait}
+            </Text>
+            <View style={styles.equippedStrip}>
+              {[hatItem, outfitItem, auraItem]
+                .filter((x): x is WardrobeItem => Boolean(x))
+                .map((item) => (
+                  <View
+                    key={`${item.slot}-${item.id}`}
+                    style={[
+                      styles.equippedChip,
+                      { backgroundColor: item.tint(theme), borderColor: item.accent(theme) },
+                    ]}
+                  >
+                    <AppIcon name={item.icon} size={13} color={item.fg(theme)} />
+                    <Text style={[typography.caption, { color: item.fg(theme) }]}>
+                      {item.label}
+                    </Text>
+                  </View>
+                ))}
+            </View>
+          </View>
+        ) : null}
+      </View>
+
+      {isFullscreen ? (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.fsStripContent}
+            style={styles.fsStrip}
+          >
+            {BUDDY_ROSTER.map((buddy) => {
+              const selected = buddy.id === activeBuddy.id;
+              return (
+                <Pressable
+                  key={`fs-${buddy.id}`}
+                  testID={`pick-buddy-${buddy.id}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`Switch to ${buddy.name}`}
+                  onPress={() => handleSelectBuddy(buddy.id)}
                   style={[
-                    styles.equippedChip,
-                    { backgroundColor: item.tint(theme), borderColor: item.accent(theme) },
+                    styles.fsAvatarPill,
+                    {
+                      backgroundColor: selected ? theme.primarySoft : theme.surface,
+                      borderColor: selected ? theme.primaryLip : theme.borderSubtle,
+                    },
                   ]}
                 >
-                  <AppIcon name={item.icon} size={14} color={item.fg(theme)} />
-                  <Text style={[typography.caption, { color: item.fg(theme) }]}>
-                    {item.label}
+                  <Image
+                    source={STITCH_IMAGES[buddy.stickerKey]}
+                    style={styles.fsAvatarImg}
+                    contentFit="cover"
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[typography.caption, { color: theme.text, fontSize: 10 }]}
+                  >
+                    {buddy.name}
                   </Text>
-                </View>
-              ))}
-          </View>
-        </View>
-      </Animated.View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <View style={styles.fsDockWrap}>{renderDock()}</View>
+        </>
+      ) : (
+        /* Talking-Tom Interactive Play Dock (>= 56px targets) */
+        renderDock()
+      )}
 
-      {toast ? (
+      {!isFullscreen && toast ? (
         <View
           style={[
             styles.toast,
@@ -314,30 +718,26 @@ export default function PetRoomScreen() {
         </View>
       ) : null}
 
-      {/* 10-Buddy Horizontal Picker Strip (Stitch 24) */}
+      {!isFullscreen ? (
+        <>
+      {/* ALL 10 Buddies Grid (2×5 — every character visible immediately!) */}
       <View style={styles.buddySection}>
         <Text style={[typography.labelMd, { color: theme.text }]}>
-          Pick Your Buddy (10)
+          All 10 3D Buddies (Tap to Switch · Drag Stage to Spin 360°)
         </Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.buddyStrip}
-        >
+        <View style={styles.buddyGrid}>
           {BUDDY_ROSTER.map((buddy) => {
             const selected = buddy.id === activeBuddy.id;
             return (
               <Pressable
                 key={buddy.id}
+                testID={`pick-buddy-${buddy.id}`}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
                 accessibilityLabel={`${buddy.name}, ${buddy.trait}`}
-                onPress={() => {
-                  setSelectedWardrobeBuddy(buddy.id);
-                  triggerBounce();
-                }}
+                onPress={() => handleSelectBuddy(buddy.id)}
                 style={[
-                  styles.buddyPill,
+                  styles.buddyGridCell,
                   {
                     backgroundColor: selected ? theme.primarySoft : theme.surface,
                     borderColor: selected ? theme.primaryLip : theme.borderSubtle,
@@ -349,13 +749,16 @@ export default function PetRoomScreen() {
                   style={styles.buddyThumb}
                   contentFit="cover"
                 />
-                <Text style={[typography.caption, { color: theme.text }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[typography.caption, { color: theme.text, fontSize: 11 }]}
+                >
                   {buddy.name}
                 </Text>
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </View>
 
       {/* Positive Care Meters */}
@@ -416,6 +819,33 @@ export default function PetRoomScreen() {
           </View>
         </View>
       </View>
+
+      {/* Real-World Animal Fact Card & 10-Star Real Friend Photo Reveal */}
+      <View
+        style={[
+          styles.emptyBox,
+          { backgroundColor: theme.skySoft, borderColor: theme.sky },
+        ]}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%', gap: spacing.sm }}>
+          <AppIcon name="sparkle" size={20} color={theme.skyTextOnLight} />
+          <Text style={[typography.labelMd, { color: theme.skySoftText, flex: 1 }]}>
+            Real {activeConfig.species} Fact
+          </Text>
+          <SpeakerButton compact text={currentFact} />
+        </View>
+        <Text style={[typography.body, { color: theme.skySoftText, width: '100%' }]}>
+          {currentFact}
+        </Text>
+        <ClayButton
+          variant="surface"
+          size="sm"
+          label="Next Animal Fact"
+          onPress={() => setFactState({ buddyId: activeBuddy.id, idx: factIndex + 1 })}
+        />
+      </View>
+
+      <RealFriendReveal characterId={activeBuddy.id} />
 
       {/* Shelf Tabs (>= 56px targets) */}
       <View
@@ -672,6 +1102,8 @@ export default function PetRoomScreen() {
           </View>
         )
       ) : null}
+        </>
+      ) : null}
     </ScrollView>
   );
 }
@@ -713,8 +1145,29 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     overflow: 'hidden',
     position: 'relative',
-    minHeight: 244,
+  },
+  stageFooterBar: {
+    width: '100%',
+    paddingVertical: spacing.xs + 4,
+    paddingHorizontal: spacing.md,
+    borderTopWidth: 1.5,
+    alignItems: 'center',
+    gap: 4,
+  },
+  actionDock: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  dockBtn: {
+    flex: 1,
+    minHeight: touchTarget.min,
+    borderRadius: radius.lg,
+    borderWidth: 2,
+    borderBottomWidth: 4,
+    alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 2,
   },
   heroBgImg: {
     ...StyleSheet.absoluteFill,
@@ -781,25 +1234,29 @@ const styles = StyleSheet.create({
   buddySection: {
     gap: spacing.xs + 2,
   },
-  buddyStrip: {
-    gap: spacing.sm,
-    paddingVertical: 2,
+  buddyGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
-  buddyPill: {
-    minWidth: 74,
-    minHeight: 82,
-    borderRadius: radius.lg,
+  buddyGridCell: {
+    flexBasis: '18%',
+    flexGrow: 1,
+    minWidth: 56,
+    minHeight: 72,
+    borderRadius: radius.md,
     borderWidth: 2,
-    borderBottomWidth: 4,
-    padding: spacing.xs + 2,
+    borderBottomWidth: 3,
+    paddingVertical: 5,
+    paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 3,
   },
   buddyThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
   metersRow: {
     flexDirection: 'row',
@@ -892,5 +1349,58 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     marginTop: 4,
+  },
+  fullscreenRoot: {
+    flexGrow: 1,
+    justifyContent: 'space-between',
+  },
+  fullscreenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xs,
+    gap: spacing.sm,
+  },
+  exitFsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.full,
+    borderWidth: 2,
+  },
+  fullscreenStageWrap: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  fsStrip: {
+    flexGrow: 0,
+    maxHeight: 74,
+  },
+  fsStripContent: {
+    paddingHorizontal: spacing.md,
+    gap: 8,
+    alignItems: 'center',
+  },
+  fsAvatarPill: {
+    width: 58,
+    minHeight: 62,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    paddingVertical: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  fsAvatarImg: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+  },
+  fsDockWrap: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.xs + 2,
   },
 });

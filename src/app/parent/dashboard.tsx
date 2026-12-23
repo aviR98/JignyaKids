@@ -17,9 +17,11 @@ import {
 import type { PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { getCharacterConfig } from '@/characters/characterConfig';
 import { AppIcon, type AppIconName } from '@/components/app-icon';
 import { ClayButton } from '@/components/clay-button';
 import { ParentalGate } from '@/components/parental-gate';
+import { REAL_FRIEND_UNLOCK_STARS } from '@/components/RealFriendReveal';
 import {
   deleteAllChildData,
   deleteChildProfile,
@@ -180,6 +182,14 @@ export default function ParentDashboardScreen() {
     'visual-logic',
     'jigsaw',
   ]);
+  const compassionDone = progress.compassionCompleted ?? [];
+  const totalCareMoments = Object.values(progress.careMomentsByCharacter ?? {}).reduce(
+    (sum, n) => sum + (n ?? 0),
+    0,
+  );
+  const unlockedRealFriends = Object.entries(progress.starsByCharacter ?? {}).filter(
+    ([, stars]) => (stars ?? 0) >= REAL_FRIEND_UNLOCK_STARS,
+  );
 
   const handleSliderChange = (value: number) => {
     setBedtimeLimitMinutes(value);
@@ -494,6 +504,38 @@ export default function ParentDashboardScreen() {
         />
       </View>
 
+      {/* Kindness Journey (narrative compassion report — never a competitive score) */}
+      <View style={[styles.card, { backgroundColor: theme.successSoft, borderColor: theme.success }]}>
+        <View style={styles.magicHead}>
+          <AppIcon name="heart" size={22} color={theme.successTextOnLight} />
+          <Text style={[typography.heading, { color: theme.successSoftText }]}>
+            Kindness Journey
+          </Text>
+        </View>
+        <Text style={[typography.body, { color: theme.successSoftText }]}>
+          {compassionDone.length === 0 && totalCareMoments === 0
+            ? `${activeChildNickname} is just starting their animal kindness story. Kindness Quests appear every 3 lessons, and gentle Care taps happen anytime in the Pet Room.`
+            : `${activeChildNickname} has shared ${compassionDone.length} Kindness Quest${compassionDone.length === 1 ? '' : 's'} and ${totalCareMoments} gentle caring moment${totalCareMoments === 1 ? '' : 's'} with animal buddies!`}
+        </Text>
+        {unlockedRealFriends.length > 0 ? (
+          <View style={styles.chipsWrap}>
+            {unlockedRealFriends.map(([id]) => {
+              const c = getCharacterConfig(id);
+              return (
+                <View
+                  key={id}
+                  style={[styles.chip, { backgroundColor: theme.surface, borderColor: theme.success }]}
+                >
+                  <Text style={[typography.caption, { color: theme.successSoftText }]}>
+                    Real {c.species} Unlocked
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+
       {/* Quick Tools Navigation Hub */}
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
         <Text style={[typography.heading, { color: theme.text }]}>Parent Suite &amp; Settings</Text>
@@ -561,6 +603,16 @@ export default function ParentDashboardScreen() {
           onPress={() => router.push('/parent/consent')}
           theme={theme}
         />
+        {__DEV__ ? (
+          <NavRow
+            icon="pets"
+            color={theme.magic}
+            title="3D Character Showcase (Dev)"
+            subtitle="Preview all 10 procedural claymorphic buddies"
+            onPress={() => router.push('/(dev)/character-showcase')}
+            theme={theme}
+          />
+        ) : null}
       </View>
 
       {/* Bedtime Lock Slider */}
