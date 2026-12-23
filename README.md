@@ -70,7 +70,16 @@ Designed from day one for **COPPA 2026**, **India DPDP Act Section 9**, **GDPR-K
 - **Locked WCAG AA palette (`src/theme/tokens.ts`):** Warm Cream (`#FFF9F0`), Sunshine Yellow (`#FFD000`), Leaf Green (`#2ECC71`), Coral Orange (`#FF6B4A`), WCAG-tuned Sky (`#1B76AD`), Magic Purple (`#8B42D1`), and Deep Navy Charcoal (`#1E293B`)—zero pure black (`#000000`) and zero hardcoded hex literals outside `src/theme/`.
 - **Calm Focus Mode (`calmPalette`):** Softens every surface and accent, disables bounce/splash intensity, and honors OS Reduce Motion.
 - **Ergonomics:** Every primary button and interactive activity tile targets `≥ 56dp`, with `maxFontSizeMultiplier` caps to prevent overflow.
-- **10 Explorer Buddies (`src/constants/buddies.ts`):** Jiggy, Barnaby, Mochi, Surya, Hoppy, Gaju, Rexy, Coco, Ollie, and Pip—bundled as optimized 3D claymorphic stickers in `assets/images/stitch/`.
+- **10 Explorer Buddies (`src/constants/buddies.ts` & `src/characters/characterConfig.ts`):** Jiggy, Barnaby, Mochi, Surya, Hoppy, Gaju, Rexy, Coco, Ollie, and Pip—with 3D claymorphic stickers, procedural claymorphic 3D meshes (auto-swapping to GLB when `modelUrl` is provided), real-world animal facts, Kindness Quests, and 10 bundled `800×800` wildlife photos (`assets/images/real-animals/{id}.jpg`).
+
+---
+
+## 3D Character & Animal Compassion Architecture
+
+- **Strict Single-Canvas Mounting:** Live 3D `<BuddyCanvas>` (`@react-three/fiber/native` + `expo-gl` on native, `@react-three/fiber` on web) mounts **only** in `src/app/(tabs)/pet-room.tsx` (paused/unmounted on blur) and dev-only `src/app/(dev)/character-showcase.tsx`. All other screens (including `victory.tsx`) render the lightweight Reanimated `<BuddyLottieFallback />`. Enforced continuously by `__tests__/characters.test.ts`.
+- **Procedural → GLB Auto-Swap:** Procedural claymorphic meshes (`src/characters/buildProceduralMesh.ts`) are gated behind `__DEV__ || EXPO_PUBLIC_USE_PROCEDURAL=true`. Setting `config.modelUrl` on any character automatically loads its rigged GLB via `useGLTF` + `useAnimations` (`0.3s` crossfade, zero CDN Draco WASM fetch so Airplane Mode stays 100% offline).
+- **GLB Asset Budget:** Each bundled `.glb` must be `≤ 5 MB` and `≤ 30,000` triangles. Optimize offline (e.g., `gltf-transform optimize input.glb output.glb --texture-compress webp` without external WASM Draco). Adding a new character means adding tokens in `src/theme/buddyColors.ts`, config in `src/characters/characterConfig.ts`, a mesh builder in `src/characters/buildProceduralMesh.ts`, and an `800×800` (`≤ 150 KB`) wildlife photo in `assets/images/real-animals/{id}.jpg`.
+- **Compassion Mechanics:** 5 zero-harm animal facts per buddy, a `10★` **"Real Friend"** wildlife photo reveal, dual-positive **Kindness Quests** every 3rd lesson (both choices celebrated calmly, zero red wrong states), a nurturing **"Care"** button in Pet Room, and a narrative **"Kindness Journey"** card in Parent Dashboard.
 
 ---
 
