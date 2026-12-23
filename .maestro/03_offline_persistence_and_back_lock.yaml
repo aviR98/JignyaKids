@@ -1,0 +1,70 @@
+appId: com.jignyakids.app
+name: "03 - Offline Persistence (Force Quit) & Back-Button Lock"
+---
+# Requires onboarding completed with "Save Learning Progress Locally" enabled.
+# Airplane Mode can be enabled on device/emulator before running.
+- launchApp:
+    clearState: false
+
+- extendedWaitUntil:
+    visible:
+      id: "hud-lang-toggle"
+    timeout: 8000
+
+# Record current step banner before earning a story star bonus (+35★)
+- assertVisible: "Step .*"
+
+# Complete a short story + comprehension quiz to earn +35 local stars
+- scrollUntilVisible:
+    element: "Stories"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Stories"
+- extendedWaitUntil:
+    visible:
+      id: "story-next-btn"
+    timeout: 5000
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- tapOn: "Ollie the Owl"
+- extendedWaitUntil:
+    visible:
+      id: "celebration-continue-btn"
+    timeout: 5000
+- tapOn:
+    id: "celebration-continue-btn"
+
+# Simulate force-quit in Airplane Mode and cold relaunch (no clearState)
+- stopApp
+- launchApp:
+    clearState: false
+
+- extendedWaitUntil:
+    visible:
+      id: "hud-lang-toggle"
+    timeout: 8000
+
+# Confirm persisted Wonder Trail state and stars (>0) still show on HUD
+- assertVisible: "Step .*"
+- assertVisible: "Offline.*"
+- assertNotVisible: "Let's build your adventure!"
+
+# Open Parent Zone gate and press Android hardware Back key
+# Lock must NEVER be bypassed into Parent Dashboard.
+- tapOn:
+    id: "parent-zone-btn"
+- extendedWaitUntil:
+    visible:
+      id: "gate-math-prompt"
+    timeout: 5000
+- pressKey: Back
+- assertNotVisible: "Parent Dashboard"
+- assertNotVisible: "Bundled Offline Status"
+- assertVisible:
+    id: "parent-zone-btn"

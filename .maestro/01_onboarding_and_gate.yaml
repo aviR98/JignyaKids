@@ -1,0 +1,102 @@
+appId: com.jignyakids.app
+name: "01 - Onboarding, Bilingual Setup & Sibling Parental Gate"
+---
+- launchApp:
+    clearState: true
+
+# Wait for optional SplashIntroOverlay (auto-dismisses in 1.8s / 750ms reduced motion)
+- extendedWaitUntil:
+    visible:
+      id: "trust-badge-offline"
+    timeout: 8000
+
+- assertVisible:
+    id: "trust-badge-offline"
+- assertVisible: "100% Offline • Zero Cloud • Zero Ads"
+- assertNotVisible: "Start Free Trial"
+
+# Select Bilingual (EN + Kannada) and age band 2.5-3
+- tapOn:
+    id: "lang-pill-bi"
+- tapOn:
+    id: "age-band-2.5-3"
+
+# Scroll to Continue button and enter Parent Privacy Choice
+- scrollUntilVisible:
+    element:
+      id: "onboarding-continue-btn"
+    direction: DOWN
+    timeout: 10000
+- tapOn:
+    id: "onboarding-continue-btn"
+
+# Pass initial Verifiable Parental Consent math gate dynamically
+- extendedWaitUntil:
+    visible:
+      id: "gate-math-prompt"
+    timeout: 5000
+- copyTextFrom:
+    id: "gate-math-prompt"
+- evalScript: |
+    var m = maestro.copiedText.match(/(\d+)\D+(\d+)/);
+    var ans = String(Number(m[1]) * Number(m[2]));
+    output.d0 = ans.charAt(0);
+    output.d1 = ans.charAt(1);
+    output.d2 = ans.length > 2 ? ans.charAt(2) : "";
+- tapOn:
+    id: "gate-key-${output.d0}"
+- tapOn:
+    id: "gate-key-${output.d1}"
+- runFlow:
+    when:
+      true: "${output.d2 != ''}"
+    commands:
+      - tapOn:
+          id: "gate-key-${output.d2}"
+- tapOn:
+    id: "gate-submit-btn"
+
+# Finish onboarding in honest offline guest mode (zero cloud / zero fake OTP)
+- scrollUntilVisible:
+    element: "Skip & Play Offline (No Data Saved)"
+    direction: DOWN
+    timeout: 8000
+- tapOn: "Skip & Play Offline (No Data Saved)"
+
+# Verify arrival on Wonder Trail Map
+- extendedWaitUntil:
+    visible:
+      id: "hud-lang-toggle"
+    timeout: 8000
+
+# Open Profile Switcher and confirm Add Sibling is behind ParentalGate
+- tapOn: "Switch profile.*"
+- extendedWaitUntil:
+    visible:
+      id: "add-sibling-btn"
+    timeout: 5000
+- tapOn:
+    id: "add-sibling-btn"
+- assertVisible:
+    id: "gate-math-prompt"
+
+# Test 3-strike cooldown lock (20s pause)
+- tapOn:
+    id: "gate-key-1"
+- tapOn:
+    id: "gate-submit-btn"
+- tapOn:
+    id: "gate-key-1"
+- tapOn:
+    id: "gate-submit-btn"
+- tapOn:
+    id: "gate-key-1"
+- tapOn:
+    id: "gate-submit-btn"
+
+- extendedWaitUntil:
+    visible:
+      id: "gate-cooldown-banner"
+    timeout: 5000
+- assertVisible: "Quick Pause"
+- assertNotVisible: "Add Explorer Sibling"

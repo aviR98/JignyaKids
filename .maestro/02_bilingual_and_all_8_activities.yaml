@@ -1,0 +1,166 @@
+appId: com.jignyakids.app
+name: "02 - Bilingual Toggle & All 8 Activities Smoke Flow"
+---
+- launchApp:
+    clearState: false
+
+- extendedWaitUntil:
+    visible:
+      id: "hud-lang-toggle"
+    timeout: 8000
+
+# Toggle kid-safe EN | Kannada quick pill on Wonder Trail HUD
+- tapOn:
+    id: "hud-lang-toggle"
+- waitForAnimationToEnd
+- tapOn:
+    id: "hud-lang-toggle"
+
+# 1. Unified Math Puzzle (via trail-node-1 or Math activity)
+- tapOn:
+    id: "trail-node-1"
+- extendedWaitUntil:
+    visible:
+      id: "math-option-0"
+    timeout: 5000
+- assertVisible:
+    id: "math-drop-zone"
+    optional: true
+- assertVisible:
+    id: "phonics-speaker-btn"
+    optional: true
+- assertNotVisible: "Wrong"
+- assertNotVisible: "Allow.*record audio"
+- tapOn:
+    id: "math-option-0"
+- tapOn: "Back to Play Map"
+
+# 2. English & Kannada Phonics (via quick speaker button check if phonics route)
+- extendedWaitUntil:
+    visible:
+      id: "hud-lang-toggle"
+    timeout: 5000
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible:
+      id: "math-option-0"
+    timeout: 5000
+- assertVisible:
+    id: "phonics-speaker-btn"
+    optional: true
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+# 3. Skia Finger-Tracing Studio
+- scrollUntilVisible:
+    element: "Trace"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Trace"
+- extendedWaitUntil:
+    visible: "Back to Play Map"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+# 4. Leveled Short Story + Comprehension Check
+- scrollUntilVisible:
+    element: "Stories"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Stories"
+- extendedWaitUntil:
+    visible:
+      id: "story-next-btn"
+    timeout: 5000
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- tapOn:
+    id: "story-next-btn"
+- assertVisible: "Story Check.*"
+- tapOn: "Ollie the Owl"
+- extendedWaitUntil:
+    visible:
+      id: "celebration-continue-btn"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn:
+    id: "celebration-continue-btn"
+
+# 5. Zero-Permission Karaoke Rhyme Recital (0.5x | 1x | 1.5x)
+- scrollUntilVisible:
+    element: "Rhymes"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Rhymes"
+- extendedWaitUntil:
+    visible:
+      id: "rhyme-speed-0.5x"
+    timeout: 5000
+- tapOn:
+    id: "rhyme-speed-0.5x"
+- tapOn:
+    id: "rhyme-speed-1.5x"
+- assertVisible: "Listen & Sing-Along Mode.*"
+- assertNotVisible: "Allow.*record audio"
+- assertNotVisible: "Allow.*microphone"
+- tapOn: "Back to Play Map"
+
+# 6. Visual Logic (Odd One Out & Pattern Strip)
+- scrollUntilVisible:
+    element: "Logic"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Logic"
+- extendedWaitUntil:
+    visible: "Back to Play Map"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+# 7. Picture Jigsaw & Shadows
+- scrollUntilVisible:
+    element: "Jigsaw"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Jigsaw"
+- extendedWaitUntil:
+    visible: "Back to Play Map"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+# 8. Image Flashcard & Word Flashcard (Spelling)
+- scrollUntilVisible:
+    element: "Flashcards"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Flashcards"
+- extendedWaitUntil:
+    visible: "Back to Play Map"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+- scrollUntilVisible:
+    element: "Spell"
+    direction: DOWN
+    timeout: 5000
+- tapOn: "Spell"
+- extendedWaitUntil:
+    visible: "Back to Play Map"
+    timeout: 5000
+- assertNotVisible: "Wrong"
+- tapOn: "Back to Play Map"
+
+# Verify bottom tabs remain responsive
+- tapOn:
+    id: "tab-pet-room"
+- waitForAnimationToEnd
+- tapOn:
+    id: "tab-quests"
+- waitForAnimationToEnd
