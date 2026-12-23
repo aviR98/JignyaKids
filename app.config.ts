@@ -33,7 +33,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: 'com.jignyakids.app',
     supportsTablet: true,
-    icon: './assets/expo.icon',
+    icon: './assets/images/icon.png',
     infoPlist: {
       CADisableMinimumFrameDurationOnPhone: true,
       ITSAppUsesNonExemptEncryption: false,
@@ -42,7 +42,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: 'com.jignyakids.app',
     adaptiveIcon: {
-      backgroundColor: '#FFF9F0',
+      backgroundColor: '#FFD000',
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundImage: './assets/images/android-icon-background.png',
       monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -62,7 +62,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         backgroundColor: '#FFF9F0',
         image: './assets/images/splash-icon.png',
-        imageWidth: 120,
+        imageWidth: 180,
       },
     ],
     'expo-sqlite',
