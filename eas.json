@@ -1,0 +1,35 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "APP_STORE_TARGET": "APPLE_KIDS",
+        "ENABLE_ANDROID_ADS": "false"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "APP_STORE_TARGET": "APPLE_KIDS",
+        "ENABLE_ANDROID_ADS": "false"
+      }
+    },
+    "production-apple-kids": {
+      "env": {
+        "APP_STORE_TARGET": "APPLE_KIDS",
+        "ENABLE_ANDROID_ADS": "false"
+      }
+    },
+    "production-android": {
+      "env": {
+        "APP_STORE_TARGET": "PLAY_FAMILIES",
+        "ENABLE_ANDROID_ADS": "false"
+      }
+    }
+  }
+}
