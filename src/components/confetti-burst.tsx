@@ -10,11 +10,21 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useAppStore } from '@/store/useAppStore';
+import { getThemePalette } from '@/theme/tokens';
 
-const COLORS = ['#FFD000', '#2ECC71', '#FF6B4A', '#2D9CDB', '#9B51E0', '#FF8552'];
 const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 function ConfettiPiece({ index, active }: { index: number; active: boolean }) {
+  const calmFocusMode = useAppStore((s) => s.calmFocusMode);
+  const theme = getThemePalette(calmFocusMode);
+  const colors = [
+    theme.primary,
+    theme.success,
+    theme.play,
+    theme.skyAccent,
+    theme.magicAccent,
+    theme.foxFur,
+  ];
   const angle = (index / 12) * Math.PI * 2;
   const dist = 68 + (index % 3) * 26;
   const progress = useSharedValue(0);
@@ -47,7 +57,7 @@ function ConfettiPiece({ index, active }: { index: number; active: boolean }) {
       style={[
         styles.piece,
         style,
-        { backgroundColor: COLORS[index % COLORS.length] },
+        { backgroundColor: colors[index % colors.length] },
       ]}
     />
   );

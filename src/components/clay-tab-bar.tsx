@@ -11,17 +11,19 @@ type TabItem = {
   paths: readonly string[];
   label: string;
   icon: AppIconName;
+  testID?: string;
 };
 
 const TABS: TabItem[] = [
-  { href: '/(tabs)/map', paths: ['/map', '/(tabs)/map'], label: 'Play Map', icon: 'map' },
+  { href: '/(tabs)/map', paths: ['/map', '/(tabs)/map'], label: 'Play Map', icon: 'map', testID: 'tab-map' },
   {
     href: '/(tabs)/pet-room',
     paths: ['/pet-room', '/(tabs)/pet-room'],
     label: 'Pet Room',
     icon: 'pets',
+    testID: 'tab-pet-room',
   },
-  { href: '/(tabs)/quests', paths: ['/quests', '/(tabs)/quests'], label: 'Quests', icon: 'trophy' },
+  { href: '/(tabs)/quests', paths: ['/quests', '/(tabs)/quests'], label: 'Quests', icon: 'trophy', testID: 'tab-quests' },
 ];
 
 /**
@@ -57,6 +59,7 @@ export function ClayTabBar() {
           return (
             <Pressable
               key={tab.href}
+              testID={tab.testID}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               accessibilityLabel={tab.label}

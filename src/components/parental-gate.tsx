@@ -169,7 +169,7 @@ function ParentalGateBody({
           ]}
         >
           {cooldownSec > 0 ? (
-            <>
+            <View testID="gate-cooldown-banner" style={{ alignItems: 'center', gap: spacing.sm }}>
               <AppIcon name="clock" size={28} color={theme.playTextOnLight} />
               <Text style={[typography.heading, { color: theme.text, textAlign: 'center' }]}>
                 Quick Pause
@@ -177,19 +177,21 @@ function ParentalGateBody({
               <Text style={[typography.body, { color: theme.textMuted, textAlign: 'center' }]}>
                 Too many tries. Ask a grown-up in {cooldownSec}s.
               </Text>
-            </>
+            </View>
           ) : (
             <>
               <Text style={[typography.body, { color: theme.textMuted }]}>
                 Solve to continue:
               </Text>
               <Text
+                testID="gate-math-prompt"
                 accessibilityRole="header"
                 style={[typography.display, { color: theme.text, fontVariant: ['tabular-nums'] }]}
               >
                 {challenge.prompt}
               </Text>
               <View
+                testID="gate-input"
                 style={[
                   styles.answerBox,
                   {
@@ -226,6 +228,7 @@ function ParentalGateBody({
                 return (
                   <Pressable
                     key={key}
+                    testID={isEnter ? 'gate-submit-btn' : isBack ? 'gate-back-btn' : `gate-key-${key}`}
                     disabled={disabled}
                     accessibilityRole="button"
                     accessibilityState={{ disabled }}
@@ -332,8 +335,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   closeBtn: {
-    width: 44,
-    height: 44,
+    width: touchTarget.min,
+    height: touchTarget.min,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',

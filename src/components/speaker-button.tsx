@@ -11,6 +11,7 @@ export type SpeakerButtonProps = {
   label?: string;
   compact?: boolean;
   accessibilityLabel?: string;
+  testID?: string;
 };
 
 export function SpeakerButton({
@@ -18,6 +19,7 @@ export function SpeakerButton({
   label,
   compact = false,
   accessibilityLabel,
+  testID,
 }: SpeakerButtonProps) {
   const calmFocusMode = useAppStore((s) => s.calmFocusMode);
   const progress = useAppStore(selectActiveProgress);
@@ -40,6 +42,7 @@ export function SpeakerButton({
 
   return (
     <ClayButton
+      testID={testID}
       variant={soundEnabled ? 'sky' : 'surface'}
       accessibilityLabel={
         accessibilityLabel ??

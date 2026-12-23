@@ -46,7 +46,7 @@ export function ClaySheet({ visible, onDismiss, children }: ClaySheetProps) {
           accessibilityRole="button"
           accessibilityLabel="Close sheet"
           onPress={onDismiss}
-          style={styles.scrim}
+          style={[styles.scrim, { backgroundColor: theme.scrim }]}
         />
 
         <View

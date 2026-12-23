@@ -254,7 +254,7 @@ export function TracingCanvas({
           {/* Smooth dotted guide line */}
           <Path
             path={guidePath}
-            color="#94A3B8"
+            color={theme.guideStroke}
             style="stroke"
             strokeWidth={8}
             strokeCap="round"

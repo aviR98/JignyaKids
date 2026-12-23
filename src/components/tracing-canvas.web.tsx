@@ -115,7 +115,7 @@ export function TracingCanvas({
           <polyline
             key={`g-${idx}`}
             fill="none"
-            stroke="#94A3B8"
+            stroke={theme.guideStroke}
             strokeWidth={8}
             strokeLinecap="round"
             strokeLinejoin="round"

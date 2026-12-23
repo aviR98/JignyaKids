@@ -180,7 +180,7 @@ export function ClayButton({
             borderRadius,
             borderWidth: variant === 'surface' ? 1.5 : 0,
             borderColor: theme.borderSubtle,
-            borderTopColor: showSpecularHighlight ? 'rgba(255,255,255,0.65)' : theme.borderSubtle,
+            borderTopColor: showSpecularHighlight ? theme.specularTop : theme.borderSubtle,
             borderTopWidth: showSpecularHighlight ? 2 : variant === 'surface' ? 1.5 : 0,
             paddingHorizontal:
               size === 'sm' ? spacing.md : size === 'lg' ? spacing.xl : spacing.lg,

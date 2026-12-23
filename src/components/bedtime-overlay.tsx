@@ -10,7 +10,7 @@ import { selectActiveProgress, useAppStore } from '@/store/useAppStore';
 import { getThemePalette, radius, spacing, typography } from '@/theme/tokens';
 
 /**
- * Twilight Indigo (#1E293B -> #312E81) Sleepy Jiggy Curfew Lock.
+ * Twilight Indigo Sleepy Jiggy Curfew Lock (uses theme.bedtimeStart -> theme.bedtimeEnd).
  * - Uses full-screen native <Modal> + Android BackHandler so it covers all modal windows
  *   and cannot be dismissed by hardware back or force-quit (sessionStartedAt is persisted).
  * - Immediately stops active speech on lock and listens for AppState foreground returns.
