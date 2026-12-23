@@ -62,7 +62,9 @@ export type AppIconName =
   | 'undo'
   | 'pause'
   | 'stop'
-  | 'wifiOff';
+  | 'wifiOff'
+  | 'fullscreen'
+  | 'fullscreenExit';
 
 const ICON_MAP: Record<
   AppIconName,
@@ -125,6 +127,8 @@ const ICON_MAP: Record<
   pause: { sf: 'pause.fill', md: 'pause' },
   stop: { sf: 'stop.fill', md: 'stop' },
   wifiOff: { sf: 'wifi.slash', md: 'wifi-off' },
+  fullscreen: { sf: 'arrow.up.left.and.arrow.down.right', md: 'fullscreen' },
+  fullscreenExit: { sf: 'arrow.down.right.and.arrow.up.left', md: 'fullscreen-exit' },
 };
 
 export type AppIconProps = {
