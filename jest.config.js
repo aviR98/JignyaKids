@@ -10,6 +10,6 @@ module.exports = {
     '^\\.\\./theme/tokens\\.ts$': '<rootDir>/src/theme/tokens.ts',
   },
   transformIgnorePatterns: [
-    'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@shopify/react-native-skia|react-native-reanimated|react-native-worklets|react-native-gesture-handler|react-native-mmkv|react-native-nitro-modules|react-native-purchases|react-native-safe-area-context|react-native-screens|react-native-view-shot|zustand)',
+    'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@shopify/react-native-skia|react-native-reanimated|react-native-worklets|react-native-gesture-handler|react-native-mmkv|react-native-nitro-modules|react-native-purchases|react-native-safe-area-context|react-native-screens|react-native-view-shot|zustand|three|@react-three/.*|three-stdlib)',
   ],
 };

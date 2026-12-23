@@ -37,6 +37,16 @@ jest.mock('expo-speech', () => ({
   getAvailableVoicesAsync: jest.fn(() => Promise.resolve([])),
 }));
 
+jest.mock('expo-audio', () => ({
+  createAudioPlayer: jest.fn(() => ({
+    play: jest.fn(),
+    pause: jest.fn(),
+    remove: jest.fn(),
+    addListener: jest.fn(() => ({ remove: jest.fn() })),
+  })),
+  setAudioModeAsync: jest.fn(() => Promise.resolve()),
+}));
+
 jest.mock('expo-symbols', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -44,6 +54,22 @@ jest.mock('expo-symbols', () => {
     SymbolView: (props) => React.createElement(View, props),
   };
 });
+
+jest.mock('expo-gl', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    GLView: (props) => React.createElement(View, props),
+  };
+});
+
+jest.mock('expo-device', () => ({
+  totalMemory: 4 * 1024 * 1024 * 1024,
+  deviceYearClass: 2023,
+  isDevice: true,
+  brand: 'TestBrand',
+  modelName: 'TestTablet',
+}));
 
 jest.mock('react-native-worklets', () => ({
   scheduleOnRN: (fn, ...args) => fn(...args),
