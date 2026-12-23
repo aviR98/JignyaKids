@@ -1,13 +1,21 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/app-icon';
+import { BuddyHintBubble } from '@/components/buddy-hint-bubble';
 import { ClayButton } from '@/components/clay-button';
 import { ClaySheet } from '@/components/clay-sheet';
-import { JiggyMascot } from '@/components/jiggy-mascot';
+import { MissingVoiceNotice } from '@/components/gentle-system-banner';
 import { ShapeGlyph } from '@/components/shape-glyph';
 import { SpeakerButton } from '@/components/speaker-button';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
@@ -15,6 +23,7 @@ import { getMasteryRecords, upsertLessonState, upsertMasteryRecord } from '@/db/
 import {
   FEEDBACK_PHRASES,
   generateSortMatchPuzzle,
+  type MathVisualKind,
   type SortMatchPuzzle,
 } from '@/engine/puzzleGenerator';
 import {
@@ -24,7 +33,7 @@ import {
   selectDueSkills,
   type MasteryDomain,
 } from '@/engine/srsEngine';
-import { speakPrompt, stopSpeech } from '@/services/audio';
+import { detectVoiceAvailability, speakPrompt, stopSpeech } from '@/services/audio';
 import {
   EPHEMERAL_CHILD_ID,
   selectActiveProgress,
@@ -37,11 +46,115 @@ import {
   getThemePalette,
   radius,
   spacing,
+  touchTarget,
   typography,
+  type ThemePalette,
 } from '@/theme/tokens';
 
 const TOTAL_ROUNDS = 5;
 
+function getPastelTileStyle(idx: number, theme: ThemePalette) {
+  const list = [
+    { bg: theme.playSoft, border: theme.playLip, fg: theme.playSoftText },
+    { bg: theme.successSoft, border: theme.successLip, fg: theme.successSoftText },
+    { bg: theme.skySoft, border: theme.skyLip, fg: theme.skySoftText },
+    { bg: theme.magicSoft, border: theme.magicLip, fg: theme.magicSoftText },
+  ];
+  return list[idx % list.length];
+}
+
+function CountableToken({
+  kind,
+  size,
+  theme,
+  placeholder = false,
+}: {
+  kind: MathVisualKind;
+  size: number;
+  theme: ThemePalette;
+  placeholder?: boolean;
+}) {
+  if (placeholder) {
+    return (
+      <View
+        style={[
+          styles.placeholderToken,
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: theme.primarySoft,
+            borderColor: theme.primaryLip,
+          },
+        ]}
+      >
+        <Text style={[typography.labelMd, { color: theme.primaryTextOnLight }]}>?</Text>
+      </View>
+    );
+  }
+  if (kind === 'apples') {
+    return (
+      <Image
+        source={STITCH_IMAGES.apple3d}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        contentFit="cover"
+      />
+    );
+  }
+  if (kind === 'stars') {
+    return (
+      <View
+        style={[
+          styles.iconToken,
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: theme.primarySoft,
+          },
+        ]}
+      >
+        <AppIcon name="star" size={Math.round(size * 0.68)} color={theme.primaryLip} />
+      </View>
+    );
+  }
+  if (kind === 'rocks') {
+    return (
+      <View
+        style={[
+          styles.rockToken,
+          {
+            width: size,
+            height: Math.round(size * 0.8),
+            backgroundColor: theme.playSoft,
+            borderColor: theme.playLip,
+          },
+        ]}
+      />
+    );
+  }
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: theme.play,
+        borderWidth: 2,
+        borderColor: theme.playLip,
+      }}
+    />
+  );
+}
+
+/**
+ * Flows 4 & 5: Unified Math Puzzle (Stitch 18) + English & Kannada Word/Phonics (Stitch 19).
+ * - Missing-addend (4 + ? = 9) + standard (a + b = ?) with glowing dashed drop-zone -> leaf green
+ * - Dynamic countable scaffolding (apples, stars, dots, canyon rocks) for every math/count puzzle
+ * - Kid-safe EN | ಕನ್ನಡ script toggle pill + letter/akshara slot assembly (A P P ? E / ಸೇ ?)
+ * - Fixed SM-2 double-penalization: records a wrong outcome AT MOST ONCE per round
+ * - Runtime voice availability check flags missing regional TTS non-blockingly for Phase 3
+ */
 export default function ActiveRecallGameScreen() {
   const insets = useSafeAreaInsets();
   const { mode, step } = useLocalSearchParams<{ mode?: string; step?: string }>();
@@ -54,6 +167,10 @@ export default function ActiveRecallGameScreen() {
   const saveLocalProgress = useAppStore((s) => s.consentFlags.saveLocalProgress);
   const soundEnabled = useAppStore((s) => s.soundEnabled);
   const gentleVoicePacing = useAppStore((s) => s.gentleVoicePacing);
+  const languageMode = useAppStore((s) => s.languageMode);
+  const setLanguageMode = useAppStore((s) => s.setLanguageMode);
+  const missingVoiceLang = useAppStore((s) => s.missingVoiceLang);
+  const setMissingVoiceLang = useAppStore((s) => s.setMissingVoiceLang);
   const recordVictory = useAppStore((s) => s.recordVictory);
   const completeTrailStep = useAppStore((s) => s.completeTrailStep);
   const progress = useAppStore(selectActiveProgress);
@@ -64,18 +181,20 @@ export default function ActiveRecallGameScreen() {
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(0);
-  const [streak, setStreak] = useState(0);
   const [hintOpen, setHintOpen] = useState(false);
   const [usedHint, setUsedHint] = useState(false);
-  const [micNote, setMicNote] = useState(false);
+  const [selectedValue, setSelectedValue] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<'idle' | 'tryAgain' | 'correct'>('idle');
   const [masteredSkills, setMasteredSkills] = useState<string[]>([]);
 
   const isSubmittingRef = useRef(false);
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dueQueueRef = useRef<string[]>([]);
+  // Ensures SM-2 wrong-answer lapse is written AT MOST ONCE per question round.
+  const recordedWrongForSeqRef = useRef<number | null>(null);
 
-  // Cleanup speech & navigation timer on unmount.
+  const scriptLang: 'en' | 'kn' = languageMode === 'en' ? 'en' : 'kn';
+
   useEffect(() => {
     return () => {
       if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
@@ -128,14 +247,24 @@ export default function ActiveRecallGameScreen() {
       setLoading(false);
       setAttempts(0);
       setUsedHint(false);
+      setSelectedValue(null);
       setFeedback('idle');
-      setMicNote(false);
+      recordedWrongForSeqRef.current = null;
       isSubmittingRef.current = false;
 
-      void speakPrompt(next.spokenPrompt[progress.bilingualLang] ?? next.spokenPrompt.en, {
-        language: progress.bilingualLang,
+      const speakLang = next.wordPhonics ? scriptLang : progress.bilingualLang;
+      const spokenLine = next.wordPhonics
+        ? next.wordPhonics[scriptLang].spoken
+        : next.spokenPrompt[progress.bilingualLang] ?? next.spokenPrompt.en;
+      const voiceStatus = await detectVoiceAvailability(speakLang);
+      if (active) {
+        setMissingVoiceLang(voiceStatus.fallbackToEnglish ? speakLang : null);
+      }
+      void speakPrompt(spokenLine, {
+        language: speakLang,
         soundEnabled,
         gentlePacing: gentleVoicePacing || calmFocusMode,
+        onMissingVoice: (l) => setMissingVoiceLang(l),
       });
     })();
     return () => {
@@ -177,25 +306,74 @@ export default function ActiveRecallGameScreen() {
     }
   };
 
-  const handleOptionPress = async (optionId: string) => {
+  const handleToggleScript = (next: 'en' | 'kn') => {
+    setLanguageMode(next === 'en' ? 'en' : 'bilingual');
+    setSelectedValue(null);
+    setFeedback('idle');
+    if (puzzle?.wordPhonics) {
+      const line = puzzle.wordPhonics[next].spoken;
+      void detectVoiceAvailability(next).then((status) => {
+        setMissingVoiceLang(status.fallbackToEnglish ? next : null);
+      });
+      void speakPrompt(line, {
+        language: next,
+        soundEnabled,
+        gentlePacing: gentleVoicePacing || calmFocusMode,
+        onMissingVoice: (l) => setMissingVoiceLang(l),
+      });
+    }
+  };
+
+  const handleListenWord = async () => {
+    if (!puzzle) return;
+    const targetLang = puzzle.wordPhonics ? scriptLang : progress.bilingualLang;
+    const line = puzzle.wordPhonics
+      ? puzzle.wordPhonics[scriptLang].spoken
+      : puzzle.spokenPrompt[progress.bilingualLang] ?? puzzle.spokenPrompt.en;
+    const status = await detectVoiceAvailability(targetLang);
+    setMissingVoiceLang(status.fallbackToEnglish ? targetLang : null);
+    void speakPrompt(line, {
+      language: targetLang,
+      soundEnabled: true,
+      gentlePacing: gentleVoicePacing || calmFocusMode,
+      onMissingVoice: (l) => setMissingVoiceLang(l),
+    });
+  };
+
+  const activeWordSpec = puzzle?.wordPhonics ? puzzle.wordPhonics[scriptLang] : null;
+  const displayedOptions = activeWordSpec
+    ? activeWordSpec.choices.map((choice, idx) => ({
+        id: `wp-${choice}`,
+        label: choice,
+        displayText: choice,
+        idx,
+      }))
+    : (puzzle?.options ?? []).map((opt, idx) => ({
+        ...opt,
+        idx,
+      }));
+  const activeCorrectId = activeWordSpec ? `wp-${activeWordSpec.answer}` : puzzle?.correctOptionId;
+
+  const handleOptionPress = async (optionId: string, labelText: string) => {
     if (!puzzle || feedback === 'correct' || isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     const nextAttempts = attempts + 1;
     setAttempts(nextAttempts);
 
-    const phrases = FEEDBACK_PHRASES[progress.bilingualLang] ?? FEEDBACK_PHRASES.en;
+    const feedbackLang = puzzle.wordPhonics ? scriptLang : progress.bilingualLang;
+    const phrases = FEEDBACK_PHRASES[feedbackLang] ?? FEEDBACK_PHRASES.en;
 
     try {
-      if (optionId === puzzle.correctOptionId) {
+      if (optionId === activeCorrectId) {
         setFeedback('correct');
-        setStreak((s) => s + 1);
+        setSelectedValue(labelText);
         const nextSkills = masteredSkills.includes(puzzle.skillLabel)
           ? masteredSkills
           : [...masteredSkills, puzzle.skillLabel];
         setMasteredSkills(nextSkills);
         await persistSM2(puzzle, true, nextAttempts);
         void speakPrompt(phrases.correct, {
-          language: progress.bilingualLang,
+          language: feedbackLang,
           soundEnabled,
           gentlePacing: gentleVoicePacing || calmFocusMode,
         });
@@ -222,14 +400,17 @@ export default function ActiveRecallGameScreen() {
                   : 'math',
           });
           if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
-          nextTimerRef.current = setTimeout(() => router.replace('/game/victory'), 550);
+          nextTimerRef.current = setTimeout(() => router.replace('/game/victory'), 600);
         }
       } else {
         setFeedback('tryAgain');
-        setStreak(0);
-        await persistSM2(puzzle, false, nextAttempts);
+        // Bug Fix: record SM-2 lapse AT MOST ONCE per question round.
+        if (recordedWrongForSeqRef.current !== seq) {
+          recordedWrongForSeqRef.current = seq;
+          await persistSM2(puzzle, false, nextAttempts);
+        }
         void speakPrompt(phrases.wrong, {
-          language: progress.bilingualLang,
+          language: feedbackLang,
           soundEnabled,
           gentlePacing: gentleVoicePacing || calmFocusMode,
         });
@@ -258,6 +439,17 @@ export default function ActiveRecallGameScreen() {
     );
   }
 
+  const isMathAdd = puzzle.domain === 'addition' && puzzle.leftAddend && puzzle.rightAddend;
+  const isMissingAddend = puzzle.equationMode === 'missing-addend';
+  const visualKind: MathVisualKind = puzzle.visualKind ?? 'dots';
+  const hintBuddy =
+    puzzle.domain === 'phonics'
+      ? 'coco'
+      : puzzle.domain === 'addition' || puzzle.domain === 'counting'
+        ? 'hoppy'
+        : 'rexy';
+  const activeHintText = activeWordSpec ? activeWordSpec.hint : puzzle.hintText;
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.canvasWarm }}>
       <ScrollView
@@ -269,6 +461,7 @@ export default function ActiveRecallGameScreen() {
           },
         ]}
       >
+        {/* Top Bar: Back, Segmented Star Progress OR EN|ಕನ್ನಡ Toggle, Speaker */}
         <View style={styles.hudRow}>
           <ClayButton
             variant="surface"
@@ -281,213 +474,427 @@ export default function ActiveRecallGameScreen() {
               else router.replace('/(tabs)/map');
             }}
             contentStyle={styles.iconCap}
-            style={{ width: 50 }}
+            style={{ width: touchTarget.min }}
           >
             <AppIcon name="back" size={24} color={theme.text} />
           </ClayButton>
 
-          <View
-            style={[
-              styles.streakBadge,
-              { backgroundColor: theme.playSoft, borderColor: theme.play },
-            ]}
-          >
-            <AppIcon name="flame" size={16} color={theme.playTextOnLight} />
-            <Text style={[typography.labelMd, { color: theme.playSoftText }]}>
-              {streak > 0 ? `${streak}x Streak!` : 'Ready!'}
-            </Text>
-          </View>
+          {puzzle.domain === 'phonics' && puzzle.wordPhonics ? (
+            <View
+              style={[
+                styles.langToggle,
+                { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
+              ]}
+            >
+              {(['en', 'kn'] as const).map((code) => {
+                const active = scriptLang === code;
+                return (
+                  <Pressable
+                    key={code}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => handleToggleScript(code)}
+                    style={[
+                      styles.langSegBtn,
+                      active && {
+                        backgroundColor: theme.primary,
+                        borderColor: theme.primaryLip,
+                        borderWidth: 1.5,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.labelMd,
+                        { color: active ? theme.primaryText : theme.textMuted },
+                      ]}
+                    >
+                      {code === 'en' ? 'EN' : 'ಕನ್ನಡ'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : (
+            <View
+              accessibilityLabel={`Round ${seq + 1} of ${TOTAL_ROUNDS}`}
+              style={[
+                styles.starsTrack,
+                { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
+              ]}
+            >
+              {Array.from({ length: TOTAL_ROUNDS }, (_, i) => {
+                const done = i < seq || (i === seq && feedback === 'correct');
+                return done ? (
+                  <AppIcon key={i} name="star" size={20} color={theme.primaryLip} />
+                ) : (
+                  <View
+                    key={i}
+                    style={[
+                      styles.progressDot,
+                      {
+                        backgroundColor:
+                          i === seq ? theme.primary : theme.surfaceMuted,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          )}
 
-          <Text style={[typography.labelMd, { color: theme.textMuted, fontVariant: ['tabular-nums'] }]}>
-            {Math.min(seq + 1, TOTAL_ROUNDS)} / {TOTAL_ROUNDS}
-          </Text>
-        </View>
-
-        <View style={[styles.progressTrack, { backgroundColor: theme.surfaceMuted }]}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${Math.round(((seq + (feedback === 'correct' ? 1 : 0)) / TOTAL_ROUNDS) * 100)}%`,
-                backgroundColor: theme.success,
-              },
-            ]}
+          <SpeakerButton
+            testID={activeWordSpec ? undefined : 'phonics-speaker-btn'}
+            compact
+            text={
+              activeWordSpec
+                ? activeWordSpec.spoken
+                : puzzle.spokenPrompt[progress.bilingualLang] ?? puzzle.spokenPrompt.en
+            }
           />
         </View>
 
         {dbError ? (
-          <View style={[styles.infoBanner, { backgroundColor: theme.playSoft, borderColor: theme.playLip }]}>
+          <View
+            style={[
+              styles.infoBanner,
+              { backgroundColor: theme.playSoft, borderColor: theme.playLip },
+            ]}
+          >
             <Text style={[typography.caption, { color: theme.playTextOnLight, textAlign: 'center' }]}>
               {dbError}
             </Text>
           </View>
         ) : null}
 
-        <View style={styles.toolsRow}>
-          <SpeakerButton
-            label="Hear Question"
-            text={puzzle.spokenPrompt[progress.bilingualLang] ?? puzzle.spokenPrompt.en}
+        {missingVoiceLang ? (
+          <MissingVoiceNotice
+            lang={missingVoiceLang}
+            onPressHelp={() => router.push('/parent/offline-status?section=voices')}
           />
-          <ClayButton
-            variant="magic"
-            icon="hint"
-            label="Hint"
-            onPress={() => {
-              setUsedHint(true);
-              setHintOpen(true);
-            }}
-          />
-          <ClayButton
-            variant="surface"
-            size="sm"
-            accessibilityLabel="Microphone offline in V1"
-            onPress={() => setMicNote((v) => !v)}
-            contentStyle={styles.iconCap}
-            style={{ width: 50 }}
-          >
-            <AppIcon name="micOff" size={20} color={theme.textMuted} />
-          </ClayButton>
-        </View>
-
-        {micNote ? (
-          <View
-            style={[
-              styles.infoBanner,
-              { backgroundColor: theme.skySoft, borderColor: theme.sky },
-            ]}
-          >
-            <Text style={[typography.caption, { color: theme.skySoftText, textAlign: 'center' }]}>
-              Privacy-first V1: microphone permission is off. Tap an answer tile below!
-            </Text>
-          </View>
         ) : null}
 
-        <View
-          style={[
-            styles.stageCard,
-            {
-              backgroundColor: theme.surface,
-              borderColor: feedback === 'correct' ? theme.success : theme.borderSubtle,
-              boxShadow: calmFocusMode ? undefined : clay.cardShadow,
-            },
-          ]}
-        >
-          <Text
+        {/* Visual Scaffolding Stage */}
+        {isMathAdd ? (
+          <View
             style={[
-              typography.display,
-              getDyslexiaTextStyle(dyslexiaSpacing, 38),
-              { color: theme.text, textAlign: 'center' },
+              styles.stageCard,
+              {
+                backgroundColor: theme.canvasSky,
+                borderColor: feedback === 'correct' ? theme.success : theme.borderSubtle,
+                boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+              },
             ]}
           >
-            {puzzle.prompt}
-          </Text>
-          <Text
-            style={[
-              typography.body,
-              getDyslexiaTextStyle(dyslexiaSpacing, 22),
-              { color: theme.textMuted, textAlign: 'center' },
-            ]}
-          >
-            {feedback === 'correct'
-              ? 'Awesome job!'
-              : feedback === 'tryAgain'
-                ? 'Almost! Take another gentle look.'
-                : puzzle.subtitle}
-          </Text>
-
-          {feedback === 'tryAgain' ? (
-            <JiggyMascot
-              mood="curious"
-              size="sm"
-              circular
-              message="Almost! Take another gentle look — tap Hint if you want a clue!"
-            />
-          ) : null}
-
-          {puzzle.useAppleVisual ? (
-            <Image
-              source={STITCH_IMAGES.mathApples}
-              style={styles.appleStageImg}
-              contentFit="cover"
-            />
-          ) : puzzle.targetCount ? (
-            <View style={styles.dotsWrap}>
-              {Array.from({ length: puzzle.targetCount }, (_, i) => (
-                <View
-                  key={i}
-                  style={[styles.dot, { backgroundColor: puzzle.targetColorHex }]}
-                />
-              ))}
-            </View>
-          ) : puzzle.targetDisplayText ? (
             <View
               style={[
-                styles.equationPill,
-                {
-                  backgroundColor:
-                    puzzle.domain === 'phonics' ? theme.magicSoft : theme.primarySoft,
-                },
+                styles.scafBadge,
+                { backgroundColor: theme.skySoft, borderColor: theme.sky },
               ]}
             >
-              <Text
-                style={[
-                  typography.display,
-                  getDyslexiaTextStyle(dyslexiaSpacing, 38),
-                  { color: theme.text },
-                ]}
-              >
-                {puzzle.targetDisplayText}
+              <Text style={[typography.labelMd, { color: theme.skySoftText }]}>
+                {isMissingAddend
+                  ? `Count to make ${puzzle.totalSum}`
+                  : `${puzzle.leftAddend} + ${puzzle.rightAddend}`}
               </Text>
             </View>
-          ) : puzzle.targetShape ? (
-            <ShapeGlyph
-              shape={puzzle.targetShape}
-              color={puzzle.targetColorHex}
-              size={84}
-            />
-          ) : null}
-        </View>
 
+            {/* Grouped Dynamic Countable Objects */}
+            <View style={styles.groupsRow}>
+              <View style={[styles.tokenGroup, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
+                {Array.from({ length: puzzle.leftAddend ?? 0 }, (_, i) => (
+                  <CountableToken key={`l-${i}`} kind={visualKind} size={32} theme={theme} />
+                ))}
+              </View>
+              <Text style={[typography.title, { color: theme.textMuted }]}>+</Text>
+              <View style={[styles.tokenGroup, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
+                {Array.from({ length: puzzle.rightAddend ?? 0 }, (_, i) => (
+                  <CountableToken
+                    key={`r-${i}`}
+                    kind={visualKind}
+                    size={32}
+                    theme={theme}
+                    placeholder={isMissingAddend && feedback !== 'correct'}
+                  />
+                ))}
+              </View>
+            </View>
+
+            <Text
+              style={[
+                typography.body,
+                getDyslexiaTextStyle(dyslexiaSpacing, 22),
+                { color: theme.textMuted, textAlign: 'center' },
+              ]}
+            >
+              {feedback === 'correct'
+                ? `Yay! ${puzzle.leftAddend} + ${puzzle.rightAddend} = ${puzzle.totalSum}!`
+                : puzzle.subtitle}
+            </Text>
+
+            {/* Equation Display with Glowing Dashed Drop-Zone Slot */}
+            <View style={styles.equationRow}>
+              <View style={[styles.eqTile, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
+                <Text style={[typography.title, styles.num, { color: theme.text }]}>
+                  {puzzle.leftAddend}
+                </Text>
+              </View>
+              <Text style={[typography.title, { color: theme.textMuted }]}>+</Text>
+              {isMissingAddend ? (
+                <View
+                  testID="math-drop-zone"
+                  style={[
+                    styles.dropSlot,
+                    {
+                      backgroundColor:
+                        feedback === 'correct' ? theme.success : theme.primarySoft,
+                      borderColor:
+                        feedback === 'correct' ? theme.successLip : theme.primaryLip,
+                      borderStyle: feedback === 'correct' ? 'solid' : 'dashed',
+                    },
+                  ]}
+                >
+                  <Text style={[typography.title, styles.num, { color: theme.text }]}>
+                    {feedback === 'correct' ? (selectedValue ?? puzzle.rightAddend) : '?'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={[styles.eqTile, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
+                  <Text style={[typography.title, styles.num, { color: theme.text }]}>
+                    {puzzle.rightAddend}
+                  </Text>
+                </View>
+              )}
+              <Text style={[typography.title, { color: theme.textMuted }]}>=</Text>
+              {isMissingAddend ? (
+                <View style={[styles.eqTile, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}>
+                  <Text style={[typography.title, styles.num, { color: theme.text }]}>
+                    {puzzle.totalSum}
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  testID="math-drop-zone"
+                  style={[
+                    styles.dropSlot,
+                    {
+                      backgroundColor:
+                        feedback === 'correct' ? theme.success : theme.primarySoft,
+                      borderColor:
+                        feedback === 'correct' ? theme.successLip : theme.primaryLip,
+                      borderStyle: feedback === 'correct' ? 'solid' : 'dashed',
+                    },
+                  ]}
+                >
+                  <Text style={[typography.title, styles.num, { color: theme.text }]}>
+                    {feedback === 'correct' ? (selectedValue ?? puzzle.totalSum) : '?'}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+        ) : activeWordSpec && puzzle.wordPhonics ? (
+          /* Stitch 19: Word & Phonics Illustration + Letter/Akshara Slots */
+          <View
+            style={[
+              styles.stageCard,
+              {
+                backgroundColor: theme.surface,
+                borderColor: feedback === 'correct' ? theme.success : theme.borderSubtle,
+                boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+              },
+            ]}
+          >
+            <View style={[styles.wordImgFrame, { backgroundColor: theme.canvasSky, borderColor: theme.borderSubtle }]}>
+              <Image
+                source={STITCH_IMAGES[puzzle.wordPhonics.imageKey]}
+                style={styles.wordImg}
+                contentFit="cover"
+              />
+            </View>
+
+            <ClayButton
+              testID="phonics-speaker-btn"
+              variant="sky"
+              icon="speaker"
+              label={scriptLang === 'kn' ? 'Listen (ಕನ್ನಡ)' : 'Listen to the word'}
+              onPress={() => void handleListenWord()}
+            />
+
+            <View style={styles.wordSlotsRow}>
+              {activeWordSpec.slots.map((ch, idx) => {
+                const isMissing = idx === activeWordSpec.missingIndex;
+                const filled = isMissing && feedback === 'correct';
+                return (
+                  <View
+                    key={`${scriptLang}-${idx}`}
+                    style={[
+                      styles.letterSlot,
+                      {
+                        backgroundColor: filled
+                          ? theme.success
+                          : isMissing
+                            ? theme.primarySoft
+                            : theme.canvasWarm,
+                        borderColor: filled
+                          ? theme.successLip
+                          : isMissing
+                            ? theme.primaryLip
+                            : theme.borderSubtle,
+                        borderStyle: isMissing && !filled ? 'dashed' : 'solid',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.heading,
+                        { color: theme.text, fontFamily: fonts.headline, fontSize: 26 },
+                      ]}
+                    >
+                      {filled ? activeWordSpec.answer : ch}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+
+            <Text
+              style={[
+                typography.body,
+                getDyslexiaTextStyle(dyslexiaSpacing, 22),
+                { color: theme.textMuted, textAlign: 'center' },
+              ]}
+            >
+              {feedback === 'correct'
+                ? `Awesome! ${activeWordSpec.word}!`
+                : 'Tap the missing sound tile below!'}
+            </Text>
+          </View>
+        ) : (
+          /* Counting / Colors / Shapes / Digraphs Stage */
+          <View
+            style={[
+              styles.stageCard,
+              {
+                backgroundColor: theme.surface,
+                borderColor: feedback === 'correct' ? theme.success : theme.borderSubtle,
+                boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                typography.display,
+                getDyslexiaTextStyle(dyslexiaSpacing, 38),
+                { color: theme.text, textAlign: 'center' },
+              ]}
+            >
+              {puzzle.prompt}
+            </Text>
+            <Text
+              style={[
+                typography.body,
+                getDyslexiaTextStyle(dyslexiaSpacing, 22),
+                { color: theme.textMuted, textAlign: 'center' },
+              ]}
+            >
+              {feedback === 'correct' ? 'Awesome job!' : puzzle.subtitle}
+            </Text>
+
+            {puzzle.targetCount ? (
+              <View style={styles.dotsWrap}>
+                {Array.from({ length: puzzle.targetCount }, (_, i) => (
+                  <CountableToken
+                    key={i}
+                    kind={visualKind}
+                    size={38}
+                    theme={theme}
+                  />
+                ))}
+              </View>
+            ) : puzzle.targetDisplayText ? (
+              <View style={[styles.equationPill, { backgroundColor: theme.magicSoft }]}>
+                <Text
+                  style={[
+                    typography.display,
+                    getDyslexiaTextStyle(dyslexiaSpacing, 38),
+                    { color: theme.text },
+                  ]}
+                >
+                  {puzzle.targetDisplayText}
+                </Text>
+              </View>
+            ) : puzzle.targetShape ? (
+              <ShapeGlyph shape={puzzle.targetShape} color={puzzle.targetColorHex} size={84} />
+            ) : null}
+          </View>
+        )}
+
+        {/* Corner Buddy Hint Bubble (tap for gentle Hint sheet) */}
+        <BuddyHintBubble
+          buddyId={feedback === 'tryAgain' ? 'jiggy' : hintBuddy}
+          message={
+            feedback === 'tryAgain'
+              ? 'Almost! Take another gentle look — tap me for a clue!'
+              : feedback === 'correct'
+                ? 'Woohoo! Spot on!'
+                : 'Need a friendly clue? Tap me anytime!'
+          }
+          onPress={() => {
+            setUsedHint(true);
+            setHintOpen(true);
+          }}
+        />
+
+        {/* Lower-Half 2×2 Pastel-Tinted Claymorphic Answer Dock */}
         <View style={styles.optionsGrid}>
-          {puzzle.options.map((opt) => {
-            const isCorrectShown =
-              feedback === 'correct' && opt.id === puzzle.correctOptionId;
+          {displayedOptions.map((opt) => {
+            const pastel = getPastelTileStyle(opt.idx, theme);
+            const isCorrectShown = feedback === 'correct' && opt.id === activeCorrectId;
             return (
-              <ClayButton
+              <Pressable
                 key={opt.id}
-                variant={isCorrectShown ? 'success' : 'surface'}
-                size="lg"
+                testID={`math-option-${opt.idx}`}
+                accessibilityRole="button"
                 accessibilityLabel={opt.label}
-                onPress={() => void handleOptionPress(opt.id)}
-                style={styles.optionBtn}
-                contentStyle={styles.optionCap}
+                onPress={() => void handleOptionPress(opt.id, opt.displayText ?? opt.label)}
+                style={({ pressed }) => [
+                  styles.answerTile,
+                  {
+                    backgroundColor: isCorrectShown ? theme.success : pastel.bg,
+                    borderColor: isCorrectShown ? theme.successLip : pastel.border,
+                    borderBottomWidth: pressed ? 2 : clay.lipDepth,
+                    transform: [{ translateY: pressed ? 3 : 0 }],
+                    boxShadow: calmFocusMode ? undefined : clay.buttonShadow,
+                  },
+                ]}
               >
                 {opt.displayText ? (
                   <Text
                     maxFontSizeMultiplier={1.25}
                     style={{
                       fontFamily: fonts.headline,
-                      fontSize: opt.displayText.length > 2 ? 28 : 38,
-                      color: isCorrectShown ? theme.successText : theme.text,
+                      fontSize: opt.displayText.length > 2 ? 26 : 36,
+                      color: isCorrectShown ? theme.successText : pastel.fg,
                       fontVariant: ['tabular-nums'],
                     }}
                   >
                     {opt.displayText}
                   </Text>
-                ) : opt.shape ? (
+                ) : 'shape' in opt && opt.shape ? (
                   <View style={styles.shapeChoice}>
                     <ShapeGlyph shape={opt.shape} color={opt.colorHex} size={50} />
                     <Text
                       style={[
                         typography.labelMd,
-                        { color: isCorrectShown ? theme.successText : theme.textMuted },
+                        { color: isCorrectShown ? theme.successText : pastel.fg },
                       ]}
                     >
                       {opt.label}
                     </Text>
                   </View>
                 ) : null}
-              </ClayButton>
+              </Pressable>
             );
           })}
         </View>
@@ -509,7 +916,7 @@ export default function ActiveRecallGameScreen() {
         <View style={styles.hintBody}>
           <Image
             source={STITCH_IMAGES.jiggyHint}
-            style={styles.hintImg}
+            style={[styles.hintImg, { borderColor: theme.surface }]}
             contentFit="cover"
           />
           <Text style={[typography.title, { color: theme.text, textAlign: 'center' }]}>
@@ -522,7 +929,7 @@ export default function ActiveRecallGameScreen() {
               { color: theme.textMuted, textAlign: 'center' },
             ]}
           >
-            {puzzle.hintText}
+            {activeHintText}
           </Text>
           <ClayButton
             variant="primary"
@@ -552,29 +959,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
     paddingVertical: 0,
   },
-  streakBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-    borderWidth: 2,
-  },
-  progressTrack: {
-    height: 14,
-    borderRadius: radius.full,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: radius.full,
-  },
-  toolsRow: {
+  starsTrack: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    flexWrap: 'wrap',
+    paddingHorizontal: spacing.md,
+    minHeight: touchTarget.min,
+    borderRadius: radius.full,
+    borderWidth: 2,
+  },
+  progressDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  langToggle: {
+    flexDirection: 'row',
+    borderRadius: radius.full,
+    borderWidth: 2,
+    padding: 3,
+    gap: 4,
+    minHeight: touchTarget.min,
+    alignItems: 'center',
+  },
+  langSegBtn: {
+    minHeight: touchTarget.min,
+    minWidth: touchTarget.min,
+    paddingHorizontal: 12,
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   infoBanner: {
     borderRadius: radius.md,
@@ -584,27 +998,111 @@ const styles = StyleSheet.create({
   stageCard: {
     borderRadius: radius.xl,
     borderCurve: 'continuous',
-    borderWidth: 3,
+    borderWidth: 2.5,
+    borderBottomWidth: 5,
     padding: spacing.lg,
     alignItems: 'center',
-    gap: spacing.sm + 2,
+    gap: spacing.sm + 4,
   },
-  appleStageImg: {
+  scafBadge: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
+  },
+  groupsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
     width: '100%',
-    height: 185,
+  },
+  tokenGroup: {
+    flex: 1,
+    minHeight: 74,
     borderRadius: radius.lg,
+    borderWidth: 2,
+    padding: spacing.sm,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  placeholderToken: {
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconToken: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rockToken: {
+    borderRadius: 12,
+    borderWidth: 2,
+  },
+  equationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  eqTile: {
+    minWidth: 52,
+    minHeight: 56,
+    borderRadius: radius.md,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  dropSlot: {
+    minWidth: 56,
+    minHeight: 56,
+    borderRadius: radius.md,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  num: {
+    fontVariant: ['tabular-nums'],
+  },
+  wordImgFrame: {
+    width: 140,
+    height: 140,
+    borderRadius: radius.xl,
+    borderWidth: 2.5,
+    overflow: 'hidden',
+  },
+  wordImg: {
+    width: '100%',
+    height: '100%',
+  },
+  wordSlotsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  letterSlot: {
+    minWidth: 52,
+    minHeight: 58,
+    paddingHorizontal: 10,
+    borderRadius: radius.md,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dotsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: spacing.sm + 4,
-    paddingVertical: spacing.md,
-  },
-  dot: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    gap: spacing.sm + 2,
+    paddingVertical: spacing.sm,
   },
   equationPill: {
     paddingHorizontal: spacing.xl,
@@ -616,12 +1114,16 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm + 4,
   },
-  optionBtn: {
+  answerTile: {
     width: '47%',
     flexGrow: 1,
-  },
-  optionCap: {
-    minHeight: 110,
+    minHeight: 96,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.sm,
   },
   shapeChoice: {
     alignItems: 'center',
@@ -637,6 +1139,5 @@ const styles = StyleSheet.create({
     height: 120,
     borderRadius: 60,
     borderWidth: 3,
-    borderColor: '#FFFFFF',
   },
 });

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/app-icon';
 import { ClayButton } from '@/components/clay-button';
+import { GentleCelebrationOverlay } from '@/components/gentle-celebration-overlay';
 import { SpeakerButton } from '@/components/speaker-button';
 import { TracingCanvas, type TracingCanvasHandle } from '@/components/tracing-canvas';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
@@ -64,6 +65,7 @@ export default function TracingStudioScreen() {
   const [coverage, setCoverage] = useState(0);
   const [strokeCount, setStrokeCount] = useState(0);
   const [celebrated, setCelebrated] = useState(false);
+  const [showStepOverlay, setShowStepOverlay] = useState(false);
   const [passedGlyphs, setPassedGlyphs] = useState<string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
 
@@ -90,6 +92,7 @@ export default function TracingStudioScreen() {
     const passed = score >= 0.52;
     if (passed && !celebrated) {
       setCelebrated(true);
+      setShowStepOverlay(true);
       awardSticker(`Tracer ${glyph.label}`);
       setPassedGlyphs((prev) =>
         prev.includes(glyph.title) ? prev : [...prev, glyph.title],
@@ -129,6 +132,7 @@ export default function TracingStudioScreen() {
     setCoverage(0);
     setStrokeCount(0);
     setCelebrated(false);
+    setShowStepOverlay(false);
     setErrorText(null);
   };
 
@@ -163,6 +167,7 @@ export default function TracingStudioScreen() {
     setCoverage(0);
     setStrokeCount(0);
     setCelebrated(false);
+    setShowStepOverlay(false);
     setErrorText(null);
   };
 
@@ -192,7 +197,7 @@ export default function TracingStudioScreen() {
             else router.replace('/(tabs)/map');
           }}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -332,6 +337,20 @@ export default function TracingStudioScreen() {
           style={{ flex: 1.2 }}
         />
       </View>
+
+      <GentleCelebrationOverlay
+        visible={showStepOverlay}
+        buddyId="pip"
+        title={`Great ${glyph.label}!`}
+        message={`Pip loved sliding along ${glyph.label} with you!`}
+        stickerName={`Tracer ${glyph.label}`}
+        wonderStars={3}
+        ctaLabel={glyphIdx + 1 >= TRACING_GLYPHS.length ? 'Finish Studio' : 'Next Letter'}
+        onContinue={() => {
+          setShowStepOverlay(false);
+          handleNext();
+        }}
+      />
     </ScrollView>
   );
 }

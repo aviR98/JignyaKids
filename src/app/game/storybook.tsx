@@ -2,14 +2,24 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/app-icon';
 import { ClayButton } from '@/components/clay-button';
+import { GentleCelebrationOverlay } from '@/components/gentle-celebration-overlay';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
 import { recordCompletedSkill } from '@/db/sqlite';
-import { STORYBOOK_PAGES } from '@/engine/puzzleGenerator';
-import { LANGUAGE_META, speakPrompt, stopSpeech } from '@/services/audio';
+import { LEVELED_STORIES } from '@/engine/puzzleGenerator';
+import { speakPrompt, stopSpeech } from '@/services/audio';
 import {
   EPHEMERAL_CHILD_ID,
   selectActiveProgress,
@@ -22,6 +32,7 @@ import {
   getThemePalette,
   radius,
   spacing,
+  touchTarget,
   typography,
 } from '@/theme/tokens';
 
@@ -30,12 +41,11 @@ function stripPunct(w: string): string {
 }
 
 /**
- * Read-Along Storybook with:
- * - Real word-by-word karaoke highlight sync (TTS onBoundary + gentle fallback timer)
- * - Play / Stop narration toggle & stopSpeech() cleanup on page change / unmount
- * - One-time +5 Stars bonus per page (blocks infinite Back/Forward farming)
- * - Live English <-> Home Language translation strip
- * - Distinct per-page scene badge & SM-2/SQLite mastery write on completion
+ * Flow 7: Leveled Short Stories & Comprehension Check (Stitch 10 & 22).
+ * - 3 leveled bilingual short stories (EN + ಕನ್ನಡ) with distinct per-page illustrations
+ * - Interactive tap-to-giggle hotspot on each page
+ * - Read to Me / I'll Read toggle (minHeight 56px) with karaoke word highlight
+ * - 1-question mini comprehension check (3 visual+text answer cards) -> GentleCelebrationOverlay
  */
 export default function ReadAlongStorybookScreen() {
   const insets = useSafeAreaInsets();
@@ -43,25 +53,34 @@ export default function ReadAlongStorybookScreen() {
   const dyslexiaSpacing = useAppStore((s) => s.dyslexiaSpacing);
   const soundEnabled = useAppStore((s) => s.soundEnabled);
   const gentleVoicePacing = useAppStore((s) => s.gentleVoicePacing);
+  const languageMode = useAppStore((s) => s.languageMode);
+  const setLanguageMode = useAppStore((s) => s.setLanguageMode);
   const activeChildId = useAppStore((s) => s.activeChildId);
   const saveLocalProgress = useAppStore((s) => s.consentFlags.saveLocalProgress);
   const progress = useAppStore(selectActiveProgress);
   const claimStoryPageBonus = useAppStore((s) => s.claimStoryPageBonus);
   const recordVictory = useAppStore((s) => s.recordVictory);
+  const systemReduced = useReducedMotion();
   const theme = getThemePalette(calmFocusMode);
 
+  const [storyIdx, setStoryIdx] = useState(0);
   const [readMode, setReadMode] = useState<'auto' | 'self'>('auto');
-  const [showNative, setShowNative] = useState(progress.bilingualLang !== 'en');
   const [pageIdx, setPageIdx] = useState(0);
+  const [showQuiz, setShowQuiz] = useState(false);
+  const [quizFeedback, setQuizFeedback] = useState<'idle' | 'tryAgain' | 'correct'>('idle');
+  const [showCelebration, setShowCelebration] = useState(false);
   const [activeWordIdx, setActiveWordIdx] = useState<number | null>(null);
   const [isReading, setIsReading] = useState(false);
-  const [bonusToast, setBonusToast] = useState(false);
+  const [hotspotToast, setHotspotToast] = useState<string | null>(null);
 
   const karaokeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const boundarySeenRef = useRef(false);
-  const page = STORYBOOK_PAGES[pageIdx];
-  const bonusAlreadyClaimed = progress.claimedStoryPages.includes(page.id);
-  const homeLang = progress.bilingualLang;
+  const giggleScale = useSharedValue(1);
+
+  const story = LEVELED_STORIES[storyIdx];
+  const page = story.pages[pageIdx];
+  const showKannada = languageMode !== 'en';
+  const bonusClaimed = progress.claimedStoryPages.includes(page.id);
 
   const stopNarration = () => {
     if (karaokeTimerRef.current) {
@@ -76,14 +95,45 @@ export default function ReadAlongStorybookScreen() {
   useEffect(() => {
     return () => {
       if (karaokeTimerRef.current) clearInterval(karaokeTimerRef.current);
+      cancelAnimation(giggleScale);
       void stopSpeech();
     };
-  }, []);
+  }, [giggleScale]);
+
+  const giggleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: giggleScale.get() }],
+  }));
 
   const wordStarts = page.words.reduce<number[]>((acc, w, idx) => {
     if (idx === 0) return [0];
     return [...acc, acc[idx - 1] + page.words[idx - 1].length + 1];
   }, []);
+
+  const handleSelectStory = (idx: number) => {
+    stopNarration();
+    setStoryIdx(idx);
+    setPageIdx(0);
+    setShowQuiz(false);
+    setQuizFeedback('idle');
+    setHotspotToast(null);
+  };
+
+  const handleHotspotTap = () => {
+    if (!calmFocusMode && !systemReduced) {
+      giggleScale.set(
+        withSequence(
+          withTiming(1.04, { duration: 110 }),
+          withSpring(1, { duration: 280, dampingRatio: 0.65 }),
+        ),
+      );
+    }
+    setHotspotToast(page.hotspotLine);
+    void speakPrompt(page.hotspotLine, {
+      language: 'en',
+      gentlePacing: gentleVoicePacing || calmFocusMode,
+      soundEnabled,
+    });
+  };
 
   const handleToggleReadPage = async () => {
     if (isReading) {
@@ -91,25 +141,20 @@ export default function ReadAlongStorybookScreen() {
       return;
     }
     if (!soundEnabled) return;
-
     setIsReading(true);
     setActiveWordIdx(0);
     boundarySeenRef.current = false;
 
-    const line = page.spokenLine;
-    // Fallback karaoke progression if device TTS does not fire onBoundary events.
     const stepMs = gentleVoicePacing || calmFocusMode ? 520 : 420;
     let cursor = 0;
     if (karaokeTimerRef.current) clearInterval(karaokeTimerRef.current);
     karaokeTimerRef.current = setInterval(() => {
       if (boundarySeenRef.current) return;
       cursor += 1;
-      if (cursor < page.words.length) {
-        setActiveWordIdx(cursor);
-      }
+      if (cursor < page.words.length) setActiveWordIdx(cursor);
     }, stepMs);
 
-    const started = await speakPrompt(line, {
+    const started = await speakPrompt(page.spokenLine, {
       language: 'en',
       gentlePacing: gentleVoicePacing || calmFocusMode,
       soundEnabled,
@@ -121,32 +166,11 @@ export default function ReadAlongStorybookScreen() {
         }
         setActiveWordIdx(idx);
       },
-      onDone: () => {
-        if (karaokeTimerRef.current) {
-          clearInterval(karaokeTimerRef.current);
-          karaokeTimerRef.current = null;
-        }
-        setIsReading(false);
-        setActiveWordIdx(null);
-      },
-      onStopped: () => {
-        if (karaokeTimerRef.current) {
-          clearInterval(karaokeTimerRef.current);
-          karaokeTimerRef.current = null;
-        }
-        setIsReading(false);
-      },
-      onError: () => {
-        if (karaokeTimerRef.current) {
-          clearInterval(karaokeTimerRef.current);
-          karaokeTimerRef.current = null;
-        }
-        setIsReading(false);
-      },
+      onDone: () => stopNarration(),
+      onStopped: () => stopNarration(),
+      onError: () => stopNarration(),
     });
-    if (!started) {
-      stopNarration();
-    }
+    if (!started) stopNarration();
   };
 
   const handleTapWord = (word: string, idx: number) => {
@@ -158,48 +182,60 @@ export default function ReadAlongStorybookScreen() {
       soundEnabled,
     });
     if (stripPunct(word) === stripPunct(page.highlightWord)) {
-      const granted = claimStoryPageBonus(page.id, 5);
-      if (granted) setBonusToast(true);
+      claimStoryPageBonus(page.id, 5);
     }
   };
 
-  const persistStoryCompletion = async () => {
-    if (
-      !saveLocalProgress ||
-      !activeChildId ||
-      activeChildId === EPHEMERAL_CHILD_ID
-    ) {
+  const handlePageChange = (delta: number) => {
+    stopNarration();
+    setHotspotToast(null);
+    const next = pageIdx + delta;
+    if (next >= story.pages.length) {
+      setShowQuiz(true);
+      setQuizFeedback('idle');
+      void speakPrompt(story.quiz.question, {
+        language: 'en',
+        gentlePacing: gentleVoicePacing || calmFocusMode,
+        soundEnabled,
+      });
       return;
     }
-    try {
-      await recordCompletedSkill({
-        childId: activeChildId,
-        skillId: 'phonics-storybook-jungle',
-        skillLabel: 'Read-Along Storybook',
-        domain: 'phonics',
-      });
-    } catch {
-      // Non-blocking save.
-    }
+    if (next >= 0) setPageIdx(next);
   };
 
-  const handlePageChange = async (delta: number) => {
-    stopNarration();
-    setBonusToast(false);
-    const next = pageIdx + delta;
-    if (next >= STORYBOOK_PAGES.length) {
-      await persistStoryCompletion();
+  const handleAnswerQuiz = async (optionId: string) => {
+    if (optionId === story.quiz.correctOptionId) {
+      setQuizFeedback('correct');
+      if (
+        saveLocalProgress &&
+        activeChildId &&
+        activeChildId !== EPHEMERAL_CHILD_ID
+      ) {
+        try {
+          await recordCompletedSkill({
+            childId: activeChildId,
+            skillId: story.skillId,
+            skillLabel: `Story: ${story.title}`,
+            domain: 'phonics',
+          });
+        } catch {
+          // Non-blocking save.
+        }
+      }
       recordVictory({
         starsEarned: 35,
-        skills: ['Read-Along Story', 'Sight Words'],
+        skills: [story.title, 'Story Comprehension'],
         title: 'Story Finished!',
         domain: 'phonics',
       });
-      router.replace('/game/victory');
-      return;
-    }
-    if (next >= 0) {
-      setPageIdx(next);
+      setShowCelebration(true);
+    } else {
+      setQuizFeedback('tryAgain');
+      void speakPrompt('Almost! Think about who was on the pages together!', {
+        language: 'en',
+        gentlePacing: gentleVoicePacing || calmFocusMode,
+        soundEnabled,
+      });
     }
   };
 
@@ -226,7 +262,7 @@ export default function ReadAlongStorybookScreen() {
             else router.replace('/(tabs)/map');
           }}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: touchTarget.min }}
         >
           <AppIcon name="back" size={24} color={theme.text} />
         </ClayButton>
@@ -267,184 +303,333 @@ export default function ReadAlongStorybookScreen() {
           </Pressable>
         </View>
 
-        {homeLang !== 'en' ? (
-          <ClayButton
-            variant={showNative ? 'sky' : 'surface'}
-            size="sm"
-            accessibilityLabel="Toggle home language translation"
-            onPress={() => setShowNative((v) => !v)}
-            contentStyle={styles.iconCap}
-            style={{ width: 50 }}
-          >
-            <AppIcon
-              name="globe"
-              size={20}
-              color={showNative ? theme.skyText : theme.text}
-            />
-          </ClayButton>
-        ) : (
-          <View style={{ width: 50 }} />
-        )}
-      </View>
-
-      {/* Story Illustration with Distinct Per-Page Scene Badge */}
-      <View
-        style={[
-          styles.heroCard,
-          {
-            borderColor: page.sceneAccent,
-            boxShadow: calmFocusMode ? undefined : clay.cardShadow,
-          },
-        ]}
-      >
-        <Image
-          source={STITCH_IMAGES.jiggyStorybookJungle}
-          style={styles.storyImg}
-          contentFit="cover"
-        />
-        <View
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Toggle Kannada text"
+          onPress={() => setLanguageMode(showKannada ? 'en' : 'bilingual')}
           style={[
-            styles.scenePill,
-            { backgroundColor: page.sceneTint, borderColor: page.sceneAccent },
+            styles.langPill,
+            {
+              backgroundColor: showKannada ? theme.skySoft : theme.surface,
+              borderColor: showKannada ? theme.sky : theme.borderSubtle,
+            },
           ]}
         >
-          <AppIcon name={page.sceneIcon} size={16} color={page.sceneAccent} />
-          <Text style={[typography.caption, { color: page.sceneAccent }]}>
-            {page.sceneCaption}
+          <Text style={[typography.caption, { color: showKannada ? theme.skySoftText : theme.text }]}>
+            {showKannada ? 'EN·ಕ' : 'EN'}
           </Text>
-        </View>
-        {bonusToast || bonusAlreadyClaimed ? (
-          <View
-            style={[
-              styles.bonusBadge,
-              { backgroundColor: theme.primary, borderColor: theme.primaryLip },
-            ]}
-          >
-            <AppIcon name="star" size={16} color={theme.primaryText} />
-            <Text style={[typography.caption, { color: theme.primaryText }]}>
-              {bonusToast ? '+5 Stars!' : 'Bonus Earned'}
-            </Text>
-          </View>
-        ) : null}
+        </Pressable>
       </View>
 
-      {/* Interactive Karaoke Story Words */}
-      <View
-        style={[
-          styles.wordsCard,
-          {
-            backgroundColor: theme.surface,
-            borderColor: theme.borderSubtle,
-          },
-        ]}
+      {/* Multi-Story Selector (3 Leveled Bilingual Stories) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.storyStrip}
       >
-        <Text style={[typography.caption, { color: theme.textMuted, textAlign: 'center' }]}>
-          Tap any word to hear it · Page {pageIdx + 1} of {STORYBOOK_PAGES.length}
-        </Text>
-        <View style={styles.wordsWrap}>
-          {page.words.map((word, idx) => {
-            const isActive = activeWordIdx === idx;
-            const isTarget = stripPunct(word) === stripPunct(page.highlightWord);
-            return (
+        {LEVELED_STORIES.map((item, idx) => {
+          const active = idx === storyIdx;
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => handleSelectStory(idx)}
+              style={[
+                styles.storyChip,
+                {
+                  backgroundColor: active ? theme.magicSoft : theme.surface,
+                  borderColor: active ? theme.magic : theme.borderSubtle,
+                },
+              ]}
+            >
+              <Text style={[typography.labelMd, { color: active ? theme.magicSoftText : theme.text }]}>
+                {item.title}
+              </Text>
+              <Text style={[typography.caption, { color: theme.textMuted }]}>
+                {showKannada ? item.knTitle : item.levelLabel}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {showQuiz ? (
+        /* Stitch 22: End-of-Story Mini Comprehension Check */
+        <View
+          style={[
+            styles.quizCard,
+            {
+              backgroundColor: theme.canvasSky,
+              borderColor: theme.sky,
+              boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+            },
+          ]}
+        >
+          <View style={[styles.badgePill, { backgroundColor: theme.magicSoft, borderColor: theme.magic }]}>
+            <Text style={[typography.caption, { color: theme.magicSoftText }]}>
+              Story Check · 1 Quick Question
+            </Text>
+          </View>
+          <Text
+            style={[
+              typography.title,
+              getDyslexiaTextStyle(dyslexiaSpacing, 32),
+              { color: theme.text, textAlign: 'center' },
+            ]}
+          >
+            {story.quiz.question}
+          </Text>
+          {showKannada ? (
+            <Text style={[typography.bodyBold, { color: theme.skySoftText, textAlign: 'center' }]}>
+              {story.quiz.knQuestion}
+            </Text>
+          ) : null}
+
+          {quizFeedback === 'tryAgain' ? (
+            <View style={[styles.hotspotBanner, { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip }]}>
+              <Text style={[typography.caption, { color: theme.primaryText, textAlign: 'center' }]}>
+                Almost! Look at the pictures and try again!
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={{ gap: spacing.sm, width: '100%' }}>
+            {story.quiz.options.map((opt) => (
               <Pressable
-                key={`${page.id}-${idx}`}
+                key={opt.id}
                 accessibilityRole="button"
-                accessibilityLabel={word}
-                onPress={() => handleTapWord(word, idx)}
+                accessibilityLabel={opt.label}
+                onPress={() => void handleAnswerQuiz(opt.id)}
                 style={[
-                  styles.wordChip,
+                  styles.quizOption,
                   {
-                    backgroundColor: isActive
-                      ? theme.primary
-                      : isTarget
-                        ? theme.magicSoft
-                        : theme.canvasWarm,
-                    borderColor: isActive
-                      ? theme.primaryLip
-                      : isTarget
-                        ? theme.magic
-                        : 'transparent',
+                    backgroundColor:
+                      quizFeedback === 'correct' && opt.id === story.quiz.correctOptionId
+                        ? theme.successSoft
+                        : theme.surface,
+                    borderColor:
+                      quizFeedback === 'correct' && opt.id === story.quiz.correctOptionId
+                        ? theme.success
+                        : theme.borderSubtle,
                   },
                 ]}
               >
-                <Text
+                <Image
+                  source={STITCH_IMAGES[opt.imageKey]}
+                  style={styles.quizThumb}
+                  contentFit="cover"
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={[typography.heading, { color: theme.text }]}>{opt.label}</Text>
+                  {showKannada ? (
+                    <Text style={[typography.caption, { color: theme.textMuted }]}>
+                      {opt.knLabel}
+                    </Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            ))}
+          </View>
+
+          <ClayButton
+            variant="surface"
+            size="sm"
+            icon="back"
+            label="Back to Story Pages"
+            onPress={() => setShowQuiz(false)}
+          />
+        </View>
+      ) : (
+        <>
+          {/* Distinct Per-Page Illustration with Tap-to-Giggle Hotspot */}
+          <Animated.View style={giggleStyle}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${page.sceneCaption}. ${page.hotspotLabel}`}
+              onPress={handleHotspotTap}
+              style={[
+                styles.heroCard,
+                {
+                  borderColor: theme.sky,
+                  boxShadow: calmFocusMode ? undefined : clay.cardShadow,
+                },
+              ]}
+            >
+              <Image
+                source={STITCH_IMAGES[page.imageKey]}
+                style={styles.storyImg}
+                contentFit="cover"
+              />
+              <View
+                style={[
+                  styles.scenePill,
+                  { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
+                ]}
+              >
+                <AppIcon name="sparkle" size={16} color={theme.magic} />
+                <Text style={[typography.caption, { color: theme.text }]}>
+                  {page.sceneCaption} · {page.hotspotLabel}
+                </Text>
+              </View>
+              {bonusClaimed ? (
+                <View
                   style={[
-                    getDyslexiaTextStyle(dyslexiaSpacing, 36),
-                    {
-                      fontFamily: fonts.headline,
-                      fontSize: 28,
-                      color: isActive
-                        ? theme.primaryText
-                        : isTarget
-                          ? theme.magicSoftText
-                          : theme.text,
-                    },
+                    styles.bonusBadge,
+                    { backgroundColor: theme.primary, borderColor: theme.primaryLip },
                   ]}
                 >
-                  {word}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                  <AppIcon name="star" size={16} color={theme.primaryText} />
+                  <Text style={[typography.caption, { color: theme.primaryText }]}>+5★</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          </Animated.View>
 
-        {showNative && homeLang !== 'en' ? (
+          {hotspotToast ? (
+            <View
+              style={[
+                styles.hotspotBanner,
+                { backgroundColor: theme.primarySoft, borderColor: theme.primaryLip },
+              ]}
+            >
+              <Text style={[typography.labelMd, { color: theme.primaryText, textAlign: 'center' }]}>
+                {hotspotToast}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Karaoke Story Words */}
           <View
             style={[
-              styles.translationStrip,
-              { backgroundColor: theme.skySoft, borderColor: theme.sky },
+              styles.wordsCard,
+              { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
             ]}
           >
-            <Text style={[typography.caption, { color: theme.skySoftText }]}>
-              {LANGUAGE_META[homeLang].label}: {page.bilingualSummary[homeLang]}
+            <Text style={[typography.caption, { color: theme.textMuted, textAlign: 'center' }]}>
+              Tap any word to hear it · Page {pageIdx + 1} of {story.pages.length}
             </Text>
+            <View style={styles.wordsWrap}>
+              {page.words.map((word, idx) => {
+                const isActive = activeWordIdx === idx;
+                const isTarget = stripPunct(word) === stripPunct(page.highlightWord);
+                return (
+                  <Pressable
+                    key={`${page.id}-${idx}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={word}
+                    onPress={() => handleTapWord(word, idx)}
+                    style={[
+                      styles.wordChip,
+                      {
+                        backgroundColor: isActive
+                          ? theme.primary
+                          : isTarget
+                            ? theme.magicSoft
+                            : theme.canvasWarm,
+                        borderColor: isActive
+                          ? theme.primaryLip
+                          : isTarget
+                            ? theme.magic
+                            : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        getDyslexiaTextStyle(dyslexiaSpacing, 34),
+                        {
+                          fontFamily: fonts.headline,
+                          fontSize: 26,
+                          color: isActive
+                            ? theme.primaryText
+                            : isTarget
+                              ? theme.magicSoftText
+                              : theme.text,
+                        },
+                      ]}
+                    >
+                      {word}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {showKannada ? (
+              <View
+                style={[
+                  styles.translationStrip,
+                  { backgroundColor: theme.skySoft, borderColor: theme.sky },
+                ]}
+              >
+                <Text style={[typography.bodyBold, { color: theme.skySoftText, textAlign: 'center' }]}>
+                  ಕನ್ನಡ: {page.knText}
+                </Text>
+              </View>
+            ) : null}
           </View>
-        ) : null}
-      </View>
 
-      {/* Navigation Bar */}
-      <View style={styles.navRow}>
-        <ClayButton
-          variant="surface"
-          size="lg"
-          accessibilityLabel="Previous page"
-          disabled={pageIdx === 0}
-          onPress={() => void handlePageChange(-1)}
-          contentStyle={styles.iconCap}
-          style={{ width: 64 }}
-        >
-          <AppIcon name="back" size={28} color={pageIdx === 0 ? theme.disabledText : theme.text} />
-        </ClayButton>
+          {/* Navigation Bar */}
+          <View style={styles.navRow}>
+            <ClayButton
+              variant="surface"
+              size="lg"
+              accessibilityLabel="Previous page"
+              disabled={pageIdx === 0}
+              onPress={() => handlePageChange(-1)}
+              contentStyle={styles.iconCap}
+              style={{ width: 64 }}
+            >
+              <AppIcon name="back" size={28} color={pageIdx === 0 ? theme.disabledText : theme.text} />
+            </ClayButton>
 
-        <ClayButton
-          variant={isReading ? 'play' : 'sky'}
-          size="lg"
-          icon={isReading ? 'stop' : soundEnabled ? 'speaker' : 'mute'}
-          disabled={!soundEnabled && !isReading}
-          label={
-            !soundEnabled
-              ? 'Muted'
-              : isReading
-                ? 'Stop Reading'
-                : readMode === 'auto'
-                  ? 'Read Aloud'
-                  : 'Help Read'
-          }
-          onPress={() => void handleToggleReadPage()}
-          style={{ flex: 1 }}
-        />
+            <ClayButton
+              variant={isReading ? 'play' : 'sky'}
+              size="lg"
+              icon={isReading ? 'stop' : soundEnabled ? 'speaker' : 'mute'}
+              disabled={!soundEnabled && !isReading}
+              label={
+                !soundEnabled
+                  ? 'Muted'
+                  : isReading
+                    ? 'Stop'
+                    : readMode === 'auto'
+                      ? 'Read to Me'
+                      : 'Help Read'
+              }
+              onPress={() => void handleToggleReadPage()}
+              style={{ flex: 1 }}
+            />
 
-        <ClayButton
-          variant="success"
-          size="lg"
-          accessibilityLabel={pageIdx + 1 >= STORYBOOK_PAGES.length ? 'Finish story' : 'Next page'}
-          onPress={() => void handlePageChange(1)}
-          contentStyle={styles.iconCap}
-          style={{ width: 64 }}
-        >
-          <AppIcon name="chevronRight" size={28} color={theme.successText} />
-        </ClayButton>
-      </View>
+            <ClayButton
+              testID="story-next-btn"
+              variant="success"
+              size="lg"
+              accessibilityLabel={pageIdx + 1 >= story.pages.length ? 'Open Story Quiz' : 'Next page'}
+              onPress={() => handlePageChange(1)}
+              contentStyle={styles.iconCap}
+              style={{ width: 64 }}
+            >
+              <AppIcon name="chevronRight" size={28} color={theme.successText} />
+            </ClayButton>
+          </View>
+        </>
+      )}
+
+      <GentleCelebrationOverlay
+        visible={showCelebration}
+        buddyId={story.buddyId}
+        title="Story Star!"
+        message={`You finished ${story.title} and answered the quiz!`}
+        starsEarned={35}
+        wonderStars={3}
+        ctaLabel="Continue Trail"
+        onContinue={() => {
+          setShowCelebration(false);
+          router.replace('/(tabs)/map');
+        }}
+      />
     </ScrollView>
   );
 }
@@ -452,13 +637,13 @@ export default function ReadAlongStorybookScreen() {
 const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.lg,
-    gap: spacing.lg,
+    gap: spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    gap: spacing.xs + 2,
   },
   iconCap: {
     paddingHorizontal: 0,
@@ -468,13 +653,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.full,
     borderWidth: 1.5,
-    padding: 4,
-    gap: 4,
+    padding: 3,
+    gap: 3,
   },
   modeBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    minHeight: touchTarget.min,
+    paddingHorizontal: 12,
     borderRadius: radius.full,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  langPill: {
+    minHeight: touchTarget.min,
+    minWidth: touchTarget.min,
+    paddingHorizontal: 10,
+    borderRadius: radius.full,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyStrip: {
+    gap: spacing.sm,
+    paddingVertical: 2,
+  },
+  storyChip: {
+    minHeight: touchTarget.min,
+    borderRadius: radius.lg,
+    borderWidth: 2,
+    borderBottomWidth: 4,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    justifyContent: 'center',
   },
   heroCard: {
     borderRadius: radius.xl,
@@ -511,6 +720,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
     borderWidth: 2,
   },
+  hotspotBanner: {
+    borderRadius: radius.lg,
+    borderWidth: 2,
+    padding: spacing.sm + 2,
+  },
   wordsCard: {
     borderRadius: radius.xl,
     borderWidth: 2,
@@ -524,10 +738,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   wordChip: {
+    minHeight: touchTarget.min,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.md,
     borderWidth: 2,
+    justifyContent: 'center',
   },
   translationStrip: {
     borderRadius: radius.md,
@@ -539,5 +755,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm + 2,
     alignItems: 'center',
+  },
+  quizCard: {
+    borderRadius: radius.xl,
+    borderWidth: 2.5,
+    padding: spacing.lg,
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  badgePill: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.full,
+    borderWidth: 1.5,
+  },
+  quizOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    minHeight: 76,
+    borderRadius: radius.lg,
+    borderWidth: 2,
+    borderBottomWidth: 5,
+    padding: spacing.sm + 2,
+  },
+  quizThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: radius.md,
   },
 });

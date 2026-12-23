@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppIcon } from '@/components/app-icon';
+import { BuddyHintBubble } from '@/components/buddy-hint-bubble';
 import { ClayButton } from '@/components/clay-button';
 import { STITCH_IMAGES } from '@/constants/stitch-images';
 import { recordCompletedSkill } from '@/db/sqlite';
@@ -155,7 +156,7 @@ export default function BedtimeCoPlayScreen() {
             else router.replace('/(tabs)/map');
           }}
           contentStyle={styles.iconCap}
-          style={{ width: 50 }}
+          style={{ width: 56 }}
         >
           <AppIcon name="close" size={22} color={theme.text} />
         </ClayButton>
@@ -206,7 +207,7 @@ export default function BedtimeCoPlayScreen() {
         <View style={styles.clueBody}>
           <Image
             source={STITCH_IMAGES.jiggyHappy}
-            style={styles.clueFox}
+            style={[styles.clueFox, { borderColor: theme.surface }]}
             contentFit="cover"
           />
           <Text
@@ -285,6 +286,16 @@ export default function BedtimeCoPlayScreen() {
           </Pressable>
         ))}
       </View>
+
+      {/* Cheering Jiggy side-badge (Stitch 15 Co-Play polish) */}
+      <BuddyHintBubble
+        buddyId="jiggy"
+        message={
+          feedback === 'right'
+            ? 'Woohoo! Great teamwork together!'
+            : `Listen to the clue and tap together, ${nickname}!`
+        }
+      />
     </ScrollView>
   );
 }
@@ -335,7 +346,6 @@ const styles = StyleSheet.create({
     height: 68,
     borderRadius: 34,
     borderWidth: 3,
-    borderColor: '#FFFFFF',
   },
   hintStrip: {
     borderRadius: radius.md,
