@@ -107,22 +107,47 @@ function disposeActivePlayer(): void {
 }
 
 /**
- * Checks whether an offline voice exists for the requested BCP-47 language code.
+ * Runtime offline voice detection using Speech.getAvailableVoicesAsync().
+ * Never hardcodes platform-specific voice IDs. Empty voice lists (web/simulators)
+ * are treated optimistically and not permanently cached so newly downloaded packs register.
  */
-export async function isLanguageVoiceAvailable(lang: SupportedLanguage): Promise<boolean> {
+export async function detectVoiceAvailability(
+  lang: SupportedLanguage,
+): Promise<{ available: boolean; fallbackToEnglish: boolean; languageTag: string }> {
+  const targetPrefix = LANGUAGE_META[lang].bcp47.toLowerCase().split(/[-_]/)[0];
   try {
-    if (!voiceLangCache) {
+    if (!voiceLangCache || voiceLangCache.size === 0) {
       const voices = await Speech.getAvailableVoicesAsync();
-      voiceLangCache = new Set(
-        voices.map((v) => v.language.toLowerCase().split(/[-_]/)[0]),
-      );
+      if (voices.length > 0) {
+        voiceLangCache = new Set(
+          voices.map((v) => v.language.toLowerCase().split(/[-_]/)[0]),
+        );
+      } else {
+        return {
+          available: true,
+          fallbackToEnglish: false,
+          languageTag: LANGUAGE_META[lang].bcp47,
+        };
+      }
     }
-    if (voiceLangCache.size === 0) return true; // Simulator/web may report empty list.
-    const prefix = LANGUAGE_META[lang].bcp47.toLowerCase().split(/[-_]/)[0];
-    return voiceLangCache.has(prefix);
+    const hasVoice = voiceLangCache.has(targetPrefix);
+    return {
+      available: hasVoice,
+      fallbackToEnglish: !hasVoice && lang !== 'en',
+      languageTag: hasVoice ? LANGUAGE_META[lang].bcp47 : 'en-IN',
+    };
   } catch {
-    return true;
+    return {
+      available: true,
+      fallbackToEnglish: false,
+      languageTag: LANGUAGE_META[lang].bcp47,
+    };
   }
+}
+
+export async function isLanguageVoiceAvailable(lang: SupportedLanguage): Promise<boolean> {
+  const status = await detectVoiceAvailability(lang);
+  return status.available;
 }
 
 export async function stopSpeech(): Promise<void> {
@@ -150,6 +175,7 @@ export async function speakPrompt(
     onDone?: () => void;
     onStopped?: () => void;
     onError?: () => void;
+    onMissingVoice?: (lang: SupportedLanguage) => void;
     onBoundaryChar?: (charIndex: number, charLength: number) => void;
   },
 ): Promise<boolean> {
@@ -170,9 +196,12 @@ export async function speakPrompt(
       if (mySeq !== speechSeq) return false;
     }
 
-    const available = await isLanguageVoiceAvailable(language);
+    const voiceStatus = await detectVoiceAvailability(language);
     if (mySeq !== speechSeq) return false;
-    const bcp47 = available ? LANGUAGE_META[language].bcp47 : 'en-IN';
+    if (voiceStatus.fallbackToEnglish) {
+      options?.onMissingVoice?.(language);
+    }
+    const bcp47 = voiceStatus.languageTag;
 
     Speech.speak(text, {
       language: bcp47,

@@ -3,7 +3,14 @@ import { describe, it } from 'node:test';
 
 import {
   BILINGUAL_DECK,
+  JIGSAW_SCENES,
+  LEVELED_STORIES,
+  RHYME_RECITALS,
+  SHADOW_MATCH_ITEMS,
   TRACING_GLYPHS,
+  VISUAL_LOGIC_PUZZLES,
+  WORD_FLASHCARD_PUZZLES,
+  WORD_PHONICS_SPECS,
   generateSortMatchPuzzle,
   getAgeTraceTolerancePx,
   scoreTraceCoverage,
@@ -79,6 +86,61 @@ describe('puzzleGenerator', () => {
     for (const card of BILINGUAL_DECK) {
       assert.ok(card.words.kn.word.length > 0);
       assert.ok(card.words.en.word.length > 0);
+    }
+  });
+
+  it('generates missing-addend math equations with dynamic visual kinds', () => {
+    const miss = generateSortMatchPuzzle('4-6', 0, 'addition');
+    assert.equal(miss.equationMode, 'missing-addend');
+    assert.equal(miss.leftAddend, 4);
+    assert.equal(miss.totalSum, 9);
+    assert.equal(miss.correctOptionId, 'add-5');
+    assert.ok(miss.visualKind);
+
+    const reviewMiss = generateSortMatchPuzzle('6-9', 1, undefined, {
+      targetSkillId: 'math-miss-3-to-8',
+    });
+    assert.equal(reviewMiss.equationMode, 'missing-addend');
+    assert.equal(reviewMiss.correctOptionId, 'add-5');
+  });
+
+  it('includes valid English letter and Kannada akshara phonics slots', () => {
+    assert.ok(WORD_PHONICS_SPECS.length >= 4);
+    for (const spec of WORD_PHONICS_SPECS) {
+      assert.ok(spec.en.choices.includes(spec.en.answer));
+      assert.ok(spec.kn.choices.includes(spec.kn.answer));
+      assert.equal(spec.en.slots[spec.en.missingIndex], '?');
+      assert.equal(spec.kn.slots[spec.kn.missingIndex], '?');
+    }
+  });
+
+  it('ships 3 bilingual leveled short stories with distinct page images and valid quizzes', () => {
+    assert.equal(LEVELED_STORIES.length, 3);
+    for (const story of LEVELED_STORIES) {
+      assert.equal(story.pages.length, 4);
+      const uniqueImgs = new Set(story.pages.map((p) => p.imageKey));
+      assert.equal(uniqueImgs.size, 4, `Expected distinct images in ${story.id}`);
+      assert.ok(story.quiz.options.some((o) => o.id === story.quiz.correctOptionId));
+    }
+    assert.ok(RHYME_RECITALS.length >= 2);
+    for (const rhyme of RHYME_RECITALS) {
+      assert.equal(rhyme.lines.length, 4);
+      assert.ok(rhyme.knSummary.length > 0);
+    }
+  });
+
+  it('ships valid visual logic, jigsaw, shadow match, and EN/KN word flashcard sets', () => {
+    assert.ok(VISUAL_LOGIC_PUZZLES.filter((p) => p.kind === 'odd-one-out').length >= 3);
+    assert.ok(VISUAL_LOGIC_PUZZLES.filter((p) => p.kind === 'pattern').length >= 3);
+    for (const vl of VISUAL_LOGIC_PUZZLES) {
+      assert.ok(vl.choices.includes(vl.correctAnswer));
+    }
+    assert.ok(JIGSAW_SCENES.length >= 2);
+    assert.equal(SHADOW_MATCH_ITEMS.length, 3);
+    assert.equal(WORD_FLASHCARD_PUZZLES.length, 3);
+    for (const wf of WORD_FLASHCARD_PUZZLES) {
+      assert.equal([...wf.en.letters].sort().join(''), [...wf.en.tray].sort().join(''));
+      assert.equal([...wf.kn.letters].sort().join(''), [...wf.kn.tray].sort().join(''));
     }
   });
 });

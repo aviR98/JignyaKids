@@ -1,14 +1,24 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
+import {
+  DEFAULT_BUDDY_LOADOUT,
+  type AuraId,
+  type BuddyLoadout,
+  type BuddyThemeId,
+  type GearSlot,
+  type HatId,
+  type OutfitId,
+} from '@/constants/wardrobe';
+import type { BuddyId, ExplorerAvatarId } from '@/constants/buddies';
 import { zustandMMKVStorage } from '@/db/mmkv';
 import type { WorldThemeId } from '@/engine/worldTrail';
 import type { SupportedLanguage } from '@/services/audio';
 
+export type { BuddyId, ExplorerAvatarId, GearSlot, HatId, OutfitId, AuraId, BuddyThemeId, BuddyLoadout };
 export type AgeBand = '2.5-4' | '4-6' | '6-9';
-export type ExplorerAvatarId = 'lion' | 'panda' | 'fox' | 'bunny' | 'turtle' | 'owl';
+export type LanguageMode = 'en' | 'kn' | 'bilingual';
 export type SuperpowerFocus = 'reading' | 'math' | 'logic';
-export type OutfitId = 'none' | 'galaxy-cape' | 'star-hat' | 'cozy-scarf';
 export type TreatId = 'star-berry' | 'honey-cone';
 export type DailyQuestId = 'math-jungle' | 'feed-berry' | 'memory-boost';
 
@@ -54,8 +64,13 @@ export type ChildProgress = {
   petHappiness: number; // Cozy floor >= 65% (zero punitive hunger)
   petFullness: number; // Cozy floor >= 60%
   ownedTreats: Record<TreatId, number>;
+  ownedHats: HatId[];
   ownedOutfits: OutfitId[];
+  ownedAuras: AuraId[];
+  ownedColorThemes: BuddyThemeId[];
   equippedOutfit: OutfitId;
+  equippedByBuddy: Record<string, BuddyLoadout>;
+  selectedWardrobeBuddy: BuddyId;
   mysteryEggsEarned: number;
   eggsHatched: number;
   stickersEarned: number;
@@ -88,7 +103,7 @@ export function createDefaultChildProgress(
   return {
     ageYears: overrides?.ageYears ?? 6,
     superpowerFocus: overrides?.superpowerFocus ?? 'math',
-    bilingualLang: overrides?.bilingualLang ?? 'hi',
+    bilingualLang: overrides?.bilingualLang ?? 'kn',
     stars: 0,
     xp: 0,
     level: 1,
@@ -97,8 +112,13 @@ export function createDefaultChildProgress(
     petHappiness: 80,
     petFullness: 75,
     ownedTreats: { 'star-berry': 1, 'honey-cone': 0 },
+    ownedHats: ['none'],
     ownedOutfits: ['none'],
+    ownedAuras: ['none'],
+    ownedColorThemes: ['meadow'],
     equippedOutfit: 'none',
+    equippedByBuddy: {},
+    selectedWardrobeBuddy: 'jiggy',
     mysteryEggsEarned: 0,
     eggsHatched: 0,
     stickersEarned: 0,
@@ -124,6 +144,7 @@ export type PendingOnboardingDraft = {
   ageBand: AgeBand;
   ageYears: number;
   focus: SuperpowerFocus;
+  languageMode?: LanguageMode;
 };
 
 export type AppState = {
@@ -136,6 +157,7 @@ export type AppState = {
   soundEnabled: boolean;
   piiSafeShare: boolean;
   selectedWorldTheme: WorldThemeId;
+  languageMode: LanguageMode;
 
   // Active profile metadata
   activeChildId: string | null;
@@ -159,7 +181,11 @@ export type AppState = {
   // Unbundled opt-in consent flags (ALL default to false)
   consentFlags: ConsentFlags;
 
+  // Non-persisted runtime hint when an offline regional TTS voice pack is missing
+  missingVoiceLang: SupportedLanguage | null;
+
   // Settings actions
+  setMissingVoiceLang: (lang: SupportedLanguage | null) => void;
   setCalmFocusMode: (enabled: boolean) => void;
   setZeroTimers: (enabled: boolean) => void;
   setDyslexiaSpacing: (enabled: boolean) => void;
@@ -168,6 +194,7 @@ export type AppState = {
   setSoundEnabled: (enabled: boolean) => void;
   setPiiSafeShare: (enabled: boolean) => void;
   setSelectedWorldTheme: (theme: WorldThemeId) => void;
+  setLanguageMode: (mode: LanguageMode) => void;
   setConsentFlags: (partial: Partial<ConsentFlags>) => void;
 
   // Profile lifecycle
@@ -179,6 +206,7 @@ export type AppState = {
     ageBand: AgeBand;
     ageYears: number;
     focus: SuperpowerFocus;
+    languageMode?: LanguageMode;
   }) => void;
   setActiveProfile: (profile: {
     childId: string;
@@ -212,6 +240,13 @@ export type AppState = {
     fullnessBoost: number,
   ) => { ok: boolean; usedOwned: boolean };
   buyOrEquipOutfit: (outfit: OutfitId, cost: number) => boolean;
+  setSelectedWardrobeBuddy: (buddyId: BuddyId) => void;
+  buyOrEquipGear: (
+    slot: GearSlot,
+    itemId: HatId | OutfitId | AuraId | BuddyThemeId,
+    cost: number,
+    buddyId: BuddyId,
+  ) => boolean;
   togglePlaceSticker: (name: string) => void;
   markQuestDone: (id: DailyQuestId) => void;
   claimQuest: (id: DailyQuestId) => number;
@@ -278,10 +313,11 @@ const DEFAULT_HOUSEHOLD_STATE = {
   soundEnabled: true,
   piiSafeShare: true,
   selectedWorldTheme: 'forest' as WorldThemeId,
+  languageMode: 'bilingual' as LanguageMode,
 
   activeChildId: null as string | null,
   activeChildNickname: 'Little Explorer',
-  activeChildAvatar: 'lion' as ExplorerAvatarId,
+  activeChildAvatar: 'surya' as ExplorerAvatarId,
   activeChildAgeBand: '4-6' as AgeBand,
   onboardingCompleted: false,
   pendingDraft: null as PendingOnboardingDraft | null,
@@ -290,6 +326,7 @@ const DEFAULT_HOUSEHOLD_STATE = {
 
   sessionStartedAt: null as number | null,
   lastVictory: null as AppState['lastVictory'],
+  missingVoiceLang: null as SupportedLanguage | null,
 
   consentFlags: {
     saveLocalProgress: false,
@@ -327,6 +364,7 @@ export const useAppStore = create<AppState>()(
     (set, get) => ({
       ...DEFAULT_HOUSEHOLD_STATE,
 
+      setMissingVoiceLang: (missingVoiceLang) => set({ missingVoiceLang }),
       setCalmFocusMode: (enabled) => set({ calmFocusMode: enabled }),
       setZeroTimers: (enabled) => set({ zeroTimers: enabled }),
       setDyslexiaSpacing: (enabled) => set({ dyslexiaSpacing: enabled }),
@@ -336,18 +374,37 @@ export const useAppStore = create<AppState>()(
       setSoundEnabled: (enabled) => set({ soundEnabled: enabled }),
       setPiiSafeShare: (enabled) => set({ piiSafeShare: enabled }),
       setSelectedWorldTheme: (selectedWorldTheme) => set({ selectedWorldTheme }),
+      setLanguageMode: (languageMode) =>
+        set((s) => {
+          const nextLang: SupportedLanguage = languageMode === 'en' ? 'en' : 'kn';
+          return {
+            languageMode,
+            ...updateChild(s, (p) => ({ ...p, bilingualLang: nextLang })),
+          };
+        }),
       setConsentFlags: (partial) =>
         set((s) => ({ consentFlags: { ...s.consentFlags, ...partial } })),
 
       setPendingDraft: (draft) => set({ pendingDraft: draft }),
 
-      completeOnboarding: ({ childId, nickname, avatar, ageBand, ageYears, focus }) =>
+      completeOnboarding: ({
+        childId,
+        nickname,
+        avatar,
+        ageBand,
+        ageYears,
+        focus,
+        languageMode,
+      }) =>
         set((s) => {
+          const effectiveMode = languageMode ?? s.languageMode ?? 'bilingual';
+          const bilingualLang: SupportedLanguage = effectiveMode === 'en' ? 'en' : 'kn';
           const existing = s.childProgressById[childId];
           const progress = existing
-            ? { ...existing, ageYears, superpowerFocus: focus }
-            : createDefaultChildProgress({ ageYears, superpowerFocus: focus });
+            ? { ...existing, ageYears, superpowerFocus: focus, bilingualLang }
+            : createDefaultChildProgress({ ageYears, superpowerFocus: focus, bilingualLang });
           return {
+            languageMode: effectiveMode,
             activeChildId: childId,
             activeChildNickname: nickname.trim() || 'Little Explorer',
             activeChildAvatar: avatar,
@@ -530,6 +587,62 @@ export const useAppStore = create<AppState>()(
         return true;
       },
 
+      setSelectedWardrobeBuddy: (buddyId) =>
+        set((s) => updateChild(s, (cur) => ({ ...cur, selectedWardrobeBuddy: buddyId }))),
+
+      buyOrEquipGear: (slot, itemId, cost, buddyId) => {
+        const s = get();
+        const p = selectActiveProgress(s);
+        const ownedList =
+          slot === 'hat'
+            ? (p.ownedHats ?? ['none'])
+            : slot === 'outfit'
+              ? (p.ownedOutfits ?? ['none'])
+              : slot === 'aura'
+                ? (p.ownedAuras ?? ['none'])
+                : (p.ownedColorThemes ?? ['meadow']);
+
+        const isOwned = (ownedList as string[]).includes(itemId) || cost === 0;
+        if (!isOwned && p.stars < cost) return false;
+
+        set((state) =>
+          updateChild(state, (cur) => {
+            const existingLoadout = cur.equippedByBuddy?.[buddyId] ?? DEFAULT_BUDDY_LOADOUT;
+            const nextLoadout: BuddyLoadout = {
+              ...existingLoadout,
+              [slot]: itemId,
+            };
+            const nextStars = isOwned ? cur.stars : Math.max(0, cur.stars - cost);
+            return {
+              ...cur,
+              stars: nextStars,
+              ownedHats:
+                slot === 'hat' && !cur.ownedHats.includes(itemId as HatId)
+                  ? [...cur.ownedHats, itemId as HatId]
+                  : cur.ownedHats,
+              ownedOutfits:
+                slot === 'outfit' && !cur.ownedOutfits.includes(itemId as OutfitId)
+                  ? [...cur.ownedOutfits, itemId as OutfitId]
+                  : cur.ownedOutfits,
+              ownedAuras:
+                slot === 'aura' && !cur.ownedAuras.includes(itemId as AuraId)
+                  ? [...cur.ownedAuras, itemId as AuraId]
+                  : cur.ownedAuras,
+              ownedColorThemes:
+                slot === 'theme' && !cur.ownedColorThemes.includes(itemId as BuddyThemeId)
+                  ? [...cur.ownedColorThemes, itemId as BuddyThemeId]
+                  : cur.ownedColorThemes,
+              equippedOutfit: slot === 'outfit' ? (itemId as OutfitId) : cur.equippedOutfit,
+              equippedByBuddy: {
+                ...cur.equippedByBuddy,
+                [buddyId]: nextLoadout,
+              },
+            };
+          }),
+        );
+        return true;
+      },
+
       togglePlaceSticker: (name) =>
         set((s) =>
           updateChild(s, (cur) => {
@@ -703,6 +816,16 @@ export const useAppStore = create<AppState>()(
           mergedProgress[id] = {
             ...createDefaultChildProgress(),
             ...entry,
+            ownedHats: Array.isArray(entry?.ownedHats) ? entry.ownedHats : ['none'],
+            ownedAuras: Array.isArray(entry?.ownedAuras) ? entry.ownedAuras : ['none'],
+            ownedColorThemes: Array.isArray(entry?.ownedColorThemes)
+              ? entry.ownedColorThemes
+              : ['meadow'],
+            equippedByBuddy:
+              entry?.equippedByBuddy && typeof entry.equippedByBuddy === 'object'
+                ? entry.equippedByBuddy
+                : {},
+            selectedWardrobeBuddy: entry?.selectedWardrobeBuddy ?? 'jiggy',
             completedSteps: Array.isArray(entry?.completedSteps) ? entry.completedSteps : [],
             claimedSafeZones: Array.isArray(entry?.claimedSafeZones) ? entry.claimedSafeZones : [],
             currentStep:
@@ -718,6 +841,12 @@ export const useAppStore = create<AppState>()(
         return {
           ...currentState,
           ...incoming,
+          languageMode:
+            incoming.languageMode === 'en' ||
+            incoming.languageMode === 'kn' ||
+            incoming.languageMode === 'bilingual'
+              ? incoming.languageMode
+              : 'bilingual',
           selectedWorldTheme:
             incoming.selectedWorldTheme === 'cowboy' || incoming.selectedWorldTheme === 'forest'
               ? incoming.selectedWorldTheme
@@ -735,6 +864,7 @@ export const useAppStore = create<AppState>()(
           soundEnabled: state.soundEnabled,
           piiSafeShare: state.piiSafeShare,
           selectedWorldTheme: state.selectedWorldTheme,
+          languageMode: state.languageMode,
           sessionStartedAt: state.sessionStartedAt,
           consentFlags: state.consentFlags,
         };

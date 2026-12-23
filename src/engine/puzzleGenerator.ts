@@ -2,6 +2,7 @@ import type { AppIconName } from '@/components/app-icon';
 import type { MasteryDomain } from '@/engine/srsEngine';
 import type { SupportedLanguage } from '@/services/audio';
 import type { AgeBand, SuperpowerFocus } from '@/store/useAppStore';
+import { palette } from '../theme/tokens.ts';
 
 export type ShapeKind = 'circle' | 'square' | 'triangle' | 'star' | 'diamond' | 'heart';
 
@@ -13,6 +14,30 @@ export type PuzzleOption = {
   shape?: ShapeKind;
   count?: number;
   displayText?: string;
+};
+
+export type MathVisualKind = 'apples' | 'stars' | 'dots' | 'rocks';
+
+export type WordPhonicsData = {
+  imageKey: 'apple3d' | 'animalBear' | 'animalFrog' | 'animalDuck';
+  en: {
+    word: string;
+    slots: string[];
+    missingIndex: number;
+    answer: string;
+    choices: string[];
+    hint: string;
+    spoken: string;
+  };
+  kn: {
+    word: string;
+    slots: string[];
+    missingIndex: number;
+    answer: string;
+    choices: string[];
+    hint: string;
+    spoken: string;
+  };
 };
 
 export type SortMatchPuzzle = {
@@ -29,8 +54,12 @@ export type SortMatchPuzzle = {
   targetShape?: ShapeKind;
   targetCount?: number;
   targetDisplayText?: string;
+  equationMode?: 'sum' | 'missing-addend';
   leftAddend?: number;
   rightAddend?: number;
+  totalSum?: number;
+  visualKind?: MathVisualKind;
+  wordPhonics?: WordPhonicsData;
   options: PuzzleOption[];
   correctOptionId: string;
   worksheetHint: string;
@@ -49,36 +78,36 @@ export const COLOR_SPECS: ColorSpec[] = [
   {
     id: 'sunshine',
     name: 'Yellow',
-    hex: '#FFD000',
-    lip: '#E09F00',
+    hex: palette.primary,
+    lip: palette.primaryLip,
     localized: { en: 'Yellow', hi: 'पीला', kn: 'ಹಳದಿ', ta: 'மஞ்சள்', te: 'పసుపు', es: 'Amarillo' },
   },
   {
     id: 'leaf',
     name: 'Green',
-    hex: '#2ECC71',
-    lip: '#219653',
+    hex: palette.success,
+    lip: palette.successLip,
     localized: { en: 'Green', hi: 'हरा', kn: 'ಹಸಿರು', ta: 'பச்சை', te: 'ఆకుపచ్చ', es: 'Verde' },
   },
   {
     id: 'coral',
     name: 'Coral',
-    hex: '#FF6B4A',
-    lip: '#D94A2B',
+    hex: palette.play,
+    lip: palette.playLip,
     localized: { en: 'Orange-Red', hi: 'नारंगी', kn: 'ಕಿತ್ತಳೆ', ta: 'ஆரஞ்சு', te: 'నారింజ', es: 'Naranja' },
   },
   {
     id: 'sky',
     name: 'Blue',
-    hex: '#1B76AD',
-    lip: '#135782',
+    hex: palette.sky,
+    lip: palette.skyLip,
     localized: { en: 'Blue', hi: 'नीला', kn: 'ನೀಲಿ', ta: 'நீலம்', te: 'నీలం', es: 'Azul' },
   },
   {
     id: 'magic',
     name: 'Purple',
-    hex: '#8B42D1',
-    lip: '#6A2DA6',
+    hex: palette.magic,
+    lip: palette.magicLip,
     localized: { en: 'Purple', hi: 'बैंगनी', kn: 'ನೇರಳೆ', ta: 'ஊதா', te: 'ఊదా', es: 'Morado' },
   },
 ];
@@ -233,17 +262,27 @@ function pickRandom<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
 }
 
-function buildAdditionPuzzle(ageBand: AgeBand, seq: number, fixed?: [number, number]): SortMatchPuzzle {
+export const VISUAL_KINDS: readonly MathVisualKind[] = ['apples', 'stars', 'dots', 'rocks'];
+
+function buildAdditionPuzzle(
+  ageBand: AgeBand,
+  seq: number,
+  fixed?: [number, number],
+  forceMissingAddend?: boolean,
+): SortMatchPuzzle {
   const maxAddend = ageBand === '2.5-4' ? 2 : ageBand === '4-6' ? 4 : 6;
   const a = fixed ? fixed[0] : 1 + Math.floor(Math.random() * maxAddend);
   const b = fixed ? fixed[1] : 1 + Math.floor(Math.random() * maxAddend);
   const sum = a + b;
+  const isMissingAddend = forceMissingAddend ?? seq % 2 === 1;
+  const correctValue = isMissingAddend ? b : sum;
+  const visualKind = VISUAL_KINDS[seq % VISUAL_KINDS.length];
 
-  const nums = new Set<number>([sum]);
+  const nums = new Set<number>([correctValue]);
   let guard = 0;
   while (nums.size < 4 && guard < 40) {
     guard += 1;
-    const candidate = Math.max(1, sum + (Math.floor(Math.random() * 5) - 2));
+    const candidate = Math.max(1, correctValue + (Math.floor(Math.random() * 5) - 2));
     nums.add(candidate);
   }
   for (let fallback = 1; nums.size < 4; fallback += 1) {
@@ -261,31 +300,50 @@ function buildAdditionPuzzle(ageBand: AgeBand, seq: number, fixed?: [number, num
     };
   });
 
+  const prompt = isMissingAddend ? `${a} + ? = ${sum}` : `${a} + ${b} = ?`;
+  const countUpText = Array.from({ length: b }, (_, i) => a + i + 1).join(', ');
+
   return {
-    id: `puzzle-add-${seq}-${a}-${b}`,
-    skillId: `math-add-${a}-plus-${b}`,
+    id: `puzzle-${isMissingAddend ? 'miss' : 'add'}-${seq}-${a}-${b}`,
+    skillId: isMissingAddend ? `math-miss-${a}-to-${sum}` : `math-add-${a}-plus-${b}`,
     skillLabel: `${a} + ${b} = ${sum}`,
     domain: 'addition',
     ageBand,
-    prompt: `${a} + ${b} = ?`,
-    subtitle: 'Count them all together!',
-    hintText: `Start at ${a} and count up ${b} more fingers or apples: ${Array.from({ length: b }, (_, i) => a + i + 1).join(', ')}!`,
-    spokenPrompt: {
-      en: `What is ${a} plus ${b}? Count them all!`,
-      hi: `${a} और ${b} जोड़ने पर कितना होता है?`,
-      kn: `${a} ಮತ್ತು ${b} ಸೇರಿಸಿದರೆ ಎಷ್ಟು?`,
-      ta: `${a} மற்றும் ${b} கூட்டினால் எவ்வளவு?`,
-      te: `${a} మరియు ${b} కలిపితే ఎంత?`,
-      es: `¿Cuánto es ${a} más ${b}? ¡Cuéntalos todos!`,
-    },
-    targetColorHex: '#FF6B4A',
-    targetDisplayText: `${a} + ${b} = ?`,
+    prompt,
+    subtitle: isMissingAddend
+      ? `We have ${a}. How many more to make ${sum}?`
+      : 'Count them all together!',
+    hintText: isMissingAddend
+      ? `Start at ${a} and count up to ${sum}: ${countUpText}! That is ${b} more!`
+      : `Start at ${a} and count up ${b} more: ${countUpText}!`,
+    spokenPrompt: isMissingAddend
+      ? {
+          en: `We have ${a} ${visualKind}. How many more do we need to make ${sum}?`,
+          hi: `हमारे पास ${a} हैं। ${sum} बनाने के लिए कितने और चाहिए?`,
+          kn: `ನಮ್ಮ ಬಳಿ ${a} ಇವೆ. ${sum} ಮಾಡಲು ಇನ್ನೂ ಎಷ್ಟು ಬೇಕು?`,
+          ta: `நம்மிடம் ${a} உள்ளன. ${sum} ஆக இன்னும் எத்தனை வேண்டும்?`,
+          te: `మన దగ్గర ${a} ఉన్నాయి. ${sum} కావడానికి ఇంకా ఎన్ని కావాలి?`,
+          es: `Tenemos ${a}. ¿Cuántos más necesitamos para llegar a ${sum}?`,
+        }
+      : {
+          en: `What is ${a} plus ${b}? Count them all!`,
+          hi: `${a} और ${b} जोड़ने पर कितना होता है?`,
+          kn: `${a} ಮತ್ತು ${b} ಸೇರಿಸಿದರೆ ಎಷ್ಟು?`,
+          ta: `${a} மற்றும் ${b} கூட்டினால் எவ்வளவு?`,
+          te: `${a} మరియు ${b} కలిపితే ఎంత?`,
+          es: `¿Cuánto es ${a} más ${b}? ¡Cuéntalos todos!`,
+        },
+    targetColorHex: palette.play,
+    targetDisplayText: prompt,
+    equationMode: isMissingAddend ? 'missing-addend' : 'sum',
     leftAddend: a,
     rightAddend: b,
+    totalSum: sum,
+    visualKind,
     options,
-    correctOptionId: `add-${sum}`,
-    worksheetHint: `Use blocks or fingers to count ${a} + ${b} = ${sum}.`,
-    useAppleVisual: a === 4 && b === 3,
+    correctOptionId: `add-${correctValue}`,
+    worksheetHint: `Use blocks or fingers to solve ${prompt} (${a} + ${b} = ${sum}).`,
+    useAppleVisual: visualKind === 'apples',
   };
 }
 
@@ -421,13 +479,159 @@ function buildCountingPuzzle(ageBand: AgeBand, seq: number, fixedCount?: number)
     },
     targetColorHex: color.hex,
     targetCount: targetNum,
+    visualKind: VISUAL_KINDS[(seq + 1) % VISUAL_KINDS.length],
     options,
     correctOptionId: `count-${targetNum}`,
     worksheetHint: `Draw ${targetNum} dots and write the number ${targetNum}.`,
   };
 }
 
+export const WORD_PHONICS_SPECS: readonly ({ skillId: string; label: string } & WordPhonicsData)[] = [
+  {
+    skillId: 'phonics-word-apple',
+    label: 'Apple / ಸೇಬು',
+    imageKey: 'apple3d',
+    en: {
+      word: 'APPLE',
+      slots: ['A', 'P', 'P', '?', 'E'],
+      missingIndex: 3,
+      answer: 'L',
+      choices: ['B', 'L', 'M', 'T'],
+      hint: 'Sound it slowly: A-P-P-L-E! The missing letter sounds like "Lll"!',
+      spoken: 'Apple! Which letter completes A, P, P, blank, E?',
+    },
+    kn: {
+      word: 'ಸೇಬು',
+      slots: ['ಸೇ', '?'],
+      missingIndex: 1,
+      answer: 'ಬು',
+      choices: ['ಕ', 'ಬು', 'ಮ', 'ರ'],
+      hint: 'ಸೇಬು (Sebu)! ಸೇ ನಂತರ ಬರುವ ಅಕ್ಷರ "ಬು"!',
+      spoken: 'ಸೇಬು! ಸೇ ನಂತರ ಯಾವ ಅಕ್ಷರ ಬರುತ್ತದೆ?',
+    },
+  },
+  {
+    skillId: 'phonics-word-bear',
+    label: 'Bear / ಕರಡಿ',
+    imageKey: 'animalBear',
+    en: {
+      word: 'BEAR',
+      slots: ['B', 'E', '?', 'R'],
+      missingIndex: 2,
+      answer: 'A',
+      choices: ['A', 'O', 'U', 'I'],
+      hint: 'A fuzzy honey bear: B-E-A-R!',
+      spoken: 'Bear! Which vowel completes B, E, blank, R?',
+    },
+    kn: {
+      word: 'ಕರಡಿ',
+      slots: ['ಕ', '?', 'ಡಿ'],
+      missingIndex: 1,
+      answer: 'ರ',
+      choices: ['ರ', 'ನ', 'ಪ', 'ಮ'],
+      hint: 'ಕರಡಿ (Karadi)! ಮಧ್ಯದ ಅಕ್ಷರ "ರ"!',
+      spoken: 'ಕರಡಿ! ಮಧ್ಯದಲ್ಲಿ ಯಾವ ಅಕ್ಷರ ಬರುತ್ತದೆ?',
+    },
+  },
+  {
+    skillId: 'phonics-word-frog',
+    label: 'Frog / ಕಪ್ಪೆ',
+    imageKey: 'animalFrog',
+    en: {
+      word: 'FROG',
+      slots: ['F', '?', 'O', 'G'],
+      missingIndex: 1,
+      answer: 'R',
+      choices: ['R', 'L', 'B', 'T'],
+      hint: 'Ribbit! F-R-O-G starts with "Fr"!',
+      spoken: 'Frog! Which letter sits right after F?',
+    },
+    kn: {
+      word: 'ಕಪ್ಪೆ',
+      slots: ['ಕ', '?'],
+      missingIndex: 1,
+      answer: 'ಪ್ಪೆ',
+      choices: ['ಪ್ಪೆ', 'ಟ್ಟೆ', 'ಳ್ಳ', 'ನ್ನ'],
+      hint: 'ಕಪ್ಪೆ (Kappe)! ಕ ನಂತರ ಬರುವ ಅಕ್ಷರ "ಪ್ಪೆ"!',
+      spoken: 'ಕಪ್ಪೆ! ಕ ನಂತರ ಯಾವ ಅಕ್ಷರ ಬರುತ್ತದೆ?',
+    },
+  },
+  {
+    skillId: 'phonics-word-duck',
+    label: 'Duck / ಬಾತು',
+    imageKey: 'animalDuck',
+    en: {
+      word: 'DUCK',
+      slots: ['D', 'U', '?', 'K'],
+      missingIndex: 2,
+      answer: 'C',
+      choices: ['C', 'B', 'M', 'P'],
+      hint: 'Quack quack! D-U-C-K uses C before K!',
+      spoken: 'Duck! Which letter goes before K in D, U, blank, K?',
+    },
+    kn: {
+      word: 'ಬಾತು',
+      slots: ['ಬಾ', '?'],
+      missingIndex: 1,
+      answer: 'ತು',
+      choices: ['ತು', 'ಗು', 'ನು', 'ರು'],
+      hint: 'ಬಾತು (Baatu)! ಬಾ ನಂತರ ಬರುವ ಅಕ್ಷರ "ತು"!',
+      spoken: 'ಬಾತು! ಬಾ ನಂತರ ಯಾವ ಅಕ್ಷರ ಬರುತ್ತದೆ?',
+    },
+  },
+];
+
+function buildWordSlotPuzzle(ageBand: AgeBand, seq: number, fixedSkillId?: string): SortMatchPuzzle {
+  const spec =
+    (fixedSkillId ? WORD_PHONICS_SPECS.find((p) => p.skillId === fixedSkillId) : undefined) ??
+    WORD_PHONICS_SPECS[seq % WORD_PHONICS_SPECS.length];
+  const options: PuzzleOption[] = spec.en.choices.map((choice, idx) => {
+    const c = COLOR_SPECS[(idx + seq) % COLOR_SPECS.length];
+    return {
+      id: `wp-${choice}`,
+      label: choice,
+      colorHex: c.hex,
+      lipHex: c.lip,
+      displayText: choice,
+    };
+  });
+
+  return {
+    id: `puzzle-word-${seq}-${spec.skillId}`,
+    skillId: spec.skillId,
+    skillLabel: spec.label,
+    domain: 'phonics',
+    ageBand,
+    prompt: spec.en.word,
+    subtitle: 'Tap the missing sound tile below!',
+    hintText: spec.en.hint,
+    spokenPrompt: {
+      en: spec.en.spoken,
+      hi: spec.en.spoken,
+      kn: spec.kn.spoken,
+      ta: spec.en.spoken,
+      te: spec.en.spoken,
+      es: spec.en.spoken,
+    },
+    targetColorHex: palette.magic,
+    wordPhonics: {
+      imageKey: spec.imageKey,
+      en: spec.en,
+      kn: spec.kn,
+    },
+    options,
+    correctOptionId: `wp-${spec.en.answer}`,
+    worksheetHint: `Say "${spec.en.word}" and "${spec.kn.word}" aloud together.`,
+  };
+}
+
 function buildPhonicsPuzzle(ageBand: AgeBand, seq: number, fixedSkillId?: string): SortMatchPuzzle {
+  if (fixedSkillId?.startsWith('phonics-word-')) {
+    return buildWordSlotPuzzle(ageBand, seq, fixedSkillId);
+  }
+  if (!fixedSkillId && seq % 2 === 0) {
+    return buildWordSlotPuzzle(ageBand, seq);
+  }
   const spec =
     (fixedSkillId ? PHONICS_SPECS.find((p) => p.skillId === fixedSkillId) : undefined) ??
     PHONICS_SPECS[seq % PHONICS_SPECS.length];
@@ -453,7 +657,7 @@ function buildPhonicsPuzzle(ageBand: AgeBand, seq: number, fixedSkillId?: string
     subtitle: 'Listen closely to the beginning sound!',
     hintText: spec.hint,
     spokenPrompt: spec.spoken,
-    targetColorHex: '#8B42D1',
+    targetColorHex: palette.magic,
     targetDisplayText: spec.sampleWord.replace(spec.digraph, '__'),
     options,
     correctOptionId: `ph-${answer}`,
@@ -475,7 +679,13 @@ export function generateSortMatchPuzzle(
   if (skillId) {
     const addMatch = /^math-add-(\d+)-plus-(\d+)$/.exec(skillId);
     if (addMatch) {
-      return buildAdditionPuzzle(ageBand, seq, [Number(addMatch[1]), Number(addMatch[2])]);
+      return buildAdditionPuzzle(ageBand, seq, [Number(addMatch[1]), Number(addMatch[2])], false);
+    }
+    const missMatch = /^math-miss-(\d+)-to-(\d+)$/.exec(skillId);
+    if (missMatch) {
+      const a = Number(missMatch[1]);
+      const sum = Number(missMatch[2]);
+      return buildAdditionPuzzle(ageBand, seq, [a, Math.max(1, sum - a)], true);
     }
     const colorMatch = /^color-match-([a-z]+)$/.exec(skillId);
     if (colorMatch) {
@@ -494,9 +704,9 @@ export function generateSortMatchPuzzle(
     }
   }
 
-  // Signature apple addition only when starting fresh math mode (never overriding due SM-2 review).
+  // Signature starter puzzle when starting fresh math mode (never overriding due SM-2 review).
   if (seq === 0 && preferredDomain === 'addition' && !skillId) {
-    return buildAdditionPuzzle(ageBand, seq, [4, 3]);
+    return buildAdditionPuzzle(ageBand, seq, [4, 5], true);
   }
   if (preferredDomain === 'colors') return buildColorPuzzle(ageBand, seq);
   if (preferredDomain === 'shapes') return buildShapePuzzle(ageBand, seq);
@@ -745,8 +955,8 @@ export const STORYBOOK_PAGES: StorybookPage[] = [
     highlightWord: 'BALL',
     spokenLine: 'Jiggy found a BIG red ball!',
     sceneIcon: 'sparkle',
-    sceneTint: '#FFE4DE',
-    sceneAccent: '#D94A2B',
+    sceneTint: palette.playSoft,
+    sceneAccent: palette.playLip,
     sceneCaption: 'Scene 1 · Red Ball',
     bilingualSummary: {
       en: 'Jiggy found a big red ball!',
@@ -763,8 +973,8 @@ export const STORYBOOK_PAGES: StorybookPage[] = [
     highlightWord: 'SHINY',
     spokenLine: 'He saw a shiny green leaf!',
     sceneIcon: 'calm',
-    sceneTint: '#DCFCE7',
-    sceneAccent: '#166534',
+    sceneTint: palette.successSoft,
+    sceneAccent: palette.successTextOnLight,
     sceneCaption: 'Scene 2 · Green Leaf',
     bilingualSummary: {
       en: 'He saw a shiny green leaf!',
@@ -781,8 +991,8 @@ export const STORYBOOK_PAGES: StorybookPage[] = [
     highlightWord: 'CHEEP',
     spokenLine: 'Two happy birds sang cheep cheep!',
     sceneIcon: 'music',
-    sceneTint: '#E0F2FE',
-    sceneAccent: '#0C4A6E',
+    sceneTint: palette.skySoft,
+    sceneAccent: palette.skySoftText,
     sceneCaption: 'Scene 3 · Singing Birds',
     bilingualSummary: {
       en: 'Two happy birds sang cheep cheep!',
@@ -799,8 +1009,8 @@ export const STORYBOOK_PAGES: StorybookPage[] = [
     highlightWord: 'SMILE',
     spokenLine: 'Time to share a warm smile!',
     sceneIcon: 'heart',
-    sceneTint: '#F3E8FF',
-    sceneAccent: '#4C1D95',
+    sceneTint: palette.magicSoft,
+    sceneAccent: palette.magicSoftText,
     sceneCaption: 'Scene 4 · Warm Smile',
     bilingualSummary: {
       en: 'Time to share a warm smile!',
@@ -809,6 +1019,465 @@ export const STORYBOOK_PAGES: StorybookPage[] = [
       ta: 'ஒரு அன்பான புன்னகையைப் பகிரும் நேரம்!',
       te: 'ఒక చల్లని చిరునవ్వును పంచుకునే సమయం!',
       es: '¡Hora de compartir una linda sonrisa!',
+    },
+  },
+];
+
+export type LeveledStoryImageKey =
+  | 'jiggyStorybookJungle'
+  | 'jiggyTreehouse'
+  | 'stickerOllie'
+  | 'stickerBarnaby'
+  | 'stickerHoppy'
+  | 'stickerMochi'
+  | 'stickerCoco'
+  | 'stickerPip'
+  | 'rainbowEgg'
+  | 'apple3d'
+  | 'jiggyVictory';
+
+export type LeveledStoryPage = {
+  id: string;
+  imageKey: LeveledStoryImageKey;
+  words: string[];
+  highlightWord: string;
+  spokenLine: string;
+  knText: string;
+  hotspotLabel: string;
+  hotspotLine: string;
+  sceneCaption: string;
+};
+
+export type LeveledStoryQuizOption = {
+  id: string;
+  label: string;
+  knLabel: string;
+  imageKey: LeveledStoryImageKey;
+};
+
+export type LeveledStory = {
+  id: string;
+  skillId: string;
+  title: string;
+  knTitle: string;
+  levelLabel: string;
+  buddyId: 'jiggy' | 'barnaby' | 'mochi' | 'pip' | 'ollie' | 'hoppy';
+  pages: LeveledStoryPage[];
+  quiz: {
+    question: string;
+    knQuestion: string;
+    correctOptionId: string;
+    options: LeveledStoryQuizOption[];
+  };
+};
+
+export const LEVELED_STORIES: readonly LeveledStory[] = [
+  {
+    id: 'golden-star',
+    skillId: 'phonics-story-golden-star',
+    title: 'Golden Star',
+    knTitle: 'ಬಂಗಾರದ ನಕ್ಷತ್ರ',
+    levelLabel: 'Level 1',
+    buddyId: 'ollie',
+    pages: [
+      {
+        id: 'gs-1',
+        imageKey: 'jiggyStorybookJungle',
+        words: ['Jiggy', 'walked', 'into', 'the', 'sunny', 'JUNGLE.'],
+        highlightWord: 'JUNGLE',
+        spokenLine: 'Jiggy walked into the sunny jungle.',
+        knText: 'ಜಿಗ್ಗಿ ಬೆಳಕಿನ ಕಾಡಿಗೆ ನಡೆದನು.',
+        hotspotLabel: 'Tap the fern!',
+        hotspotLine: 'Rustle rustle! Hello little jungle leaves!',
+        sceneCaption: 'Page 1 · Sunny Jungle',
+      },
+      {
+        id: 'gs-2',
+        imageKey: 'stickerOllie',
+        words: ['Ollie', 'the', 'wise', 'owl', 'pointed', 'UP!'],
+        highlightWord: 'UP',
+        spokenLine: 'Ollie the wise owl pointed up!',
+        knText: 'ಜಾಣ ಗೂಬೆ ಆಲ್ಲಿ ಮೇಲೆ ತೋರಿಸಿದನು!',
+        hotspotLabel: 'Tap Ollie!',
+        hotspotLine: 'Hoo-hoo! Look right behind that leaf!',
+        sceneCaption: 'Page 2 · Wise Owl',
+      },
+      {
+        id: 'gs-3',
+        imageKey: 'rainbowEgg',
+        words: ['A', 'GOLDEN', 'star', 'glowed', 'brightly', 'there.'],
+        highlightWord: 'GOLDEN',
+        spokenLine: 'A golden star glowed brightly there.',
+        knText: 'ಅಲ್ಲಿ ಒಂದು ಬಂಗಾರದ ನಕ್ಷತ್ರ ಹೊಳೆಯುತ್ತಿತ್ತು.',
+        hotspotLabel: 'Tap the glow!',
+        hotspotLine: 'Twinkle twinkle! What a warm sparkle!',
+        sceneCaption: 'Page 3 · Golden Spark',
+      },
+      {
+        id: 'gs-4',
+        imageKey: 'jiggyTreehouse',
+        words: ['They', 'shared', 'happy', 'smiles', 'at', 'HOME.'],
+        highlightWord: 'HOME',
+        spokenLine: 'They shared happy smiles at home.',
+        knText: 'ಅವರು ಮನೆಯಲ್ಲಿ ಸಂತೋಷದಿಂದ ನಕ್ಕರು.',
+        hotspotLabel: 'Tap the treehouse!',
+        hotspotLine: 'Yay! Warm hugs in the treehouse!',
+        sceneCaption: 'Page 4 · Cozy Treehouse',
+      },
+    ],
+    quiz: {
+      question: 'Who helped Jiggy find the star?',
+      knQuestion: 'ನಕ್ಷತ್ರ ಹುಡುಕಲು ಜಿಗ್ಗಿಗೆ ಯಾರು ಸಹಾಯ ಮಾಡಿದರು?',
+      correctOptionId: 'ollie',
+      options: [
+        { id: 'ollie', label: 'Ollie the Owl', knLabel: 'ಗೂಬೆ ಆಲ್ಲಿ', imageKey: 'stickerOllie' },
+        { id: 'barnaby', label: 'Barnaby Bear', knLabel: 'ಕರಡಿ ಬಾರ್ನಬಿ', imageKey: 'stickerBarnaby' },
+        { id: 'hoppy', label: 'Hoppy Frog', knLabel: 'ಕಪ್ಪೆ ಹಾಪ್ಪಿ', imageKey: 'stickerHoppy' },
+      ],
+    },
+  },
+  {
+    id: 'mochis-apple',
+    skillId: 'phonics-story-mochi-apple',
+    title: "Mochi's Apple",
+    knTitle: 'ಮೋಚಿಯ ಸೇಬು',
+    levelLabel: 'Level 1',
+    buddyId: 'mochi',
+    pages: [
+      {
+        id: 'ma-1',
+        imageKey: 'stickerMochi',
+        words: ['Mochi', 'packed', 'a', 'shiny', 'blue', 'SCARF.'],
+        highlightWord: 'SCARF',
+        spokenLine: 'Mochi packed a shiny blue scarf.',
+        knText: 'ಮೋಚಿ ನೀಲಿ ಸ್ಕಾರ್ಫ್ ಹಾಕಿಕೊಂಡನು.',
+        hotspotLabel: 'Tap Mochi!',
+        hotspotLine: 'Hehe! Ready for a picnic!',
+        sceneCaption: 'Page 1 · Picnic Prep',
+      },
+      {
+        id: 'ma-2',
+        imageKey: 'apple3d',
+        words: ['He', 'found', 'one', 'sweet', 'red', 'APPLE!'],
+        highlightWord: 'APPLE',
+        spokenLine: 'He found one sweet red apple!',
+        knText: 'ಅವನಿಗೆ ಸಿಹಿ ಕೆಂಪು ಸೇಬು ಸಿಕ್ಕಿತು!',
+        hotspotLabel: 'Tap the apple!',
+        hotspotLine: 'Crunch crunch! Yummy red apple!',
+        sceneCaption: 'Page 2 · Sweet Apple',
+      },
+      {
+        id: 'ma-3',
+        imageKey: 'stickerCoco',
+        words: ['Coco', 'the', 'bunny', 'hopped', 'over', 'QUIETLY.'],
+        highlightWord: 'QUIETLY',
+        spokenLine: 'Coco the bunny hopped over quietly.',
+        knText: 'ಕೋಕೋ ಮೊಲ ನಿಧಾನವಾಗಿ ಹಾರಿ ಬಂದಳು.',
+        hotspotLabel: 'Tap Coco!',
+        hotspotLine: 'Boing boing! Sharing is fun!',
+        sceneCaption: 'Page 3 · New Friend',
+      },
+      {
+        id: 'ma-4',
+        imageKey: 'jiggyVictory',
+        words: ['Two', 'friends', 'laughed', 'and', 'shared', 'LUNCH!'],
+        highlightWord: 'LUNCH',
+        spokenLine: 'Two friends laughed and shared lunch!',
+        knText: 'ಇಬ್ಬರು ಸ್ನೇಹಿತರು ಸೇರಿ ಊಟ ಮಾಡಿದರು!',
+        hotspotLabel: 'Tap to cheer!',
+        hotspotLine: 'Hooray for kind friends!',
+        sceneCaption: 'Page 4 · Happy Sharing',
+      },
+    ],
+    quiz: {
+      question: 'What fruit did Mochi share?',
+      knQuestion: 'ಮೋಚಿ ಯಾವ ಹಣ್ಣನ್ನು ಹಂಚಿಕೊಂಡನು?',
+      correctOptionId: 'apple',
+      options: [
+        { id: 'apple', label: 'Red Apple', knLabel: 'ಕೆಂಪು ಸೇಬು', imageKey: 'apple3d' },
+        { id: 'egg', label: 'Rainbow Egg', knLabel: 'ಮಳೆಬಿಲ್ಲಿನ ಮೊಟ್ಟೆ', imageKey: 'rainbowEgg' },
+        { id: 'treehouse', label: 'Treehouse', knLabel: 'ಮರದ ಮನೆ', imageKey: 'jiggyTreehouse' },
+      ],
+    },
+  },
+  {
+    id: 'pips-song',
+    skillId: 'phonics-story-pip-song',
+    title: "Pip's Song",
+    knTitle: 'ಪಿಪ್ ಹಾಡು',
+    levelLabel: 'Level 2',
+    buddyId: 'pip',
+    pages: [
+      {
+        id: 'ps-1',
+        imageKey: 'stickerPip',
+        words: ['Pip', 'loved', 'to', 'slide', 'and', 'SING.'],
+        highlightWord: 'SING',
+        spokenLine: 'Pip loved to slide and sing.',
+        knText: 'ಪಿಪ್‌ಗೆ ಜಾರಲು ಮತ್ತು ಹಾಡಲು ಇಷ್ಟ.',
+        hotspotLabel: 'Tap Pip!',
+        hotspotLine: 'Wheee! Flipper clap, clap, clap!',
+        sceneCaption: 'Page 1 · Happy Penguin',
+      },
+      {
+        id: 'ps-2',
+        imageKey: 'stickerHoppy',
+        words: ['Hoppy', 'sang', 'RIBBIT', 'by', 'the', 'pond!'],
+        highlightWord: 'RIBBIT',
+        spokenLine: 'Hoppy sang ribbit by the pond!',
+        knText: 'ಹಾಪ್ಪಿ ಕೊಳದ ಬಳಿ ಹಾಡಿದನು!',
+        hotspotLabel: 'Tap Hoppy!',
+        hotspotLine: 'Ribbit ribbit! One, two, three!',
+        sceneCaption: 'Page 2 · Pond Beat',
+      },
+      {
+        id: 'ps-3',
+        imageKey: 'stickerBarnaby',
+        words: ['Barnaby', 'clapped', 'slow', 'gentle', 'BEATS', 'too.'],
+        highlightWord: 'BEATS',
+        spokenLine: 'Barnaby clapped slow gentle beats too.',
+        knText: 'ಬಾರ್ನಬಿ ಕೂಡ ನಿಧಾನವಾಗಿ ಚಪ್ಪಾಳೆ ತಟ್ಟಿದನು.',
+        hotspotLabel: 'Tap Barnaby!',
+        hotspotLine: 'Clap, clap! Cozy music!',
+        sceneCaption: 'Page 3 · Cozy Rhythm',
+      },
+      {
+        id: 'ps-4',
+        imageKey: 'jiggyTreehouse',
+        words: ['Every', 'friend', 'danced', 'under', 'warm', 'STARS.'],
+        highlightWord: 'STARS',
+        spokenLine: 'Every friend danced under warm stars.',
+        knText: 'ಎಲ್ಲಾ ಸ್ನೇಹಿತರು ನಕ್ಷತ್ರಗಳ ಕೆಳಗೆ ಕುಣಿದರು.',
+        hotspotLabel: 'Tap the stars!',
+        hotspotLine: 'Sweet music and sweet dreams!',
+        sceneCaption: 'Page 4 · Starry Song',
+      },
+    ],
+    quiz: {
+      question: 'Who sang ribbit with Pip?',
+      knQuestion: 'ಪಿಪ್ ಜೊತೆ ಯಾರು ಹಾಡಿದರು?',
+      correctOptionId: 'hoppy',
+      options: [
+        { id: 'hoppy', label: 'Hoppy Frog', knLabel: 'ಕಪ್ಪೆ ಹಾಪ್ಪಿ', imageKey: 'stickerHoppy' },
+        { id: 'ollie', label: 'Ollie Owl', knLabel: 'ಗೂಬೆ ಆಲ್ಲಿ', imageKey: 'stickerOllie' },
+        { id: 'coco', label: 'Coco Bunny', knLabel: 'ಮೊಲ ಕೋಕೋ', imageKey: 'stickerCoco' },
+      ],
+    },
+  },
+];
+
+export type RhymeRecital = {
+  id: string;
+  skillId: string;
+  title: string;
+  knTitle: string;
+  buddyId: 'hoppy' | 'ollie';
+  imageKey: 'jiggyHeadphones' | 'jiggyStorybookJungle';
+  lines: { text: string; highlightWord: string }[];
+  knSummary: string;
+};
+
+export const RHYME_RECITALS: readonly RhymeRecital[] = [
+  {
+    id: 'twinkle-star',
+    skillId: 'phonics-rhyme-twinkle',
+    title: 'Twinkle Star',
+    knTitle: 'ಮಿನುಗುವ ನಕ್ಷತ್ರ',
+    buddyId: 'ollie',
+    imageKey: 'jiggyHeadphones',
+    lines: [
+      { text: 'Twinkle, twinkle, little star,', highlightWord: 'star,' },
+      { text: 'How I wonder what you are!', highlightWord: 'wonder' },
+      { text: 'Up above the world so high,', highlightWord: 'high,' },
+      { text: 'Like a diamond in the sky.', highlightWord: 'diamond' },
+    ],
+    knSummary: 'ಮಿನುಗು ಮಿನುಗು ಪುಟ್ಟ ನಕ್ಷತ್ರ, ಆಕಾಶದಲ್ಲಿ ವಜ್ರದ ಹಾಗೆ!',
+  },
+  {
+    id: 'hoppy-pond',
+    skillId: 'phonics-rhyme-hoppy',
+    title: "Hoppy's Song",
+    knTitle: 'ಹಾಪ್ಪಿಯ ಹಾಡು',
+    buddyId: 'hoppy',
+    imageKey: 'jiggyStorybookJungle',
+    lines: [
+      { text: 'One little frog jumps up high,', highlightWord: 'jumps' },
+      { text: 'Splashes water to the sky!', highlightWord: 'water' },
+      { text: 'Clap your hands and count to three,', highlightWord: 'three,' },
+      { text: 'Sing and hop along with me!', highlightWord: 'Sing' },
+    ],
+    knSummary: 'ಒಂದು ಪುಟ್ಟ ಕಪ್ಪೆ ಜಿಗಿಯಿತು — ಚಪ್ಪಾಳೆ ತಟ್ಟಿ ಹಾಡೋಣ!',
+  },
+];
+
+export type VisualLogicPuzzle = {
+  id: string;
+  skillId: string;
+  kind: 'odd-one-out' | 'pattern';
+  prompt: string;
+  hint: string;
+  items: ('hoppy' | 'surya' | 'coco' | 'ollie' | 'rexy' | 'pip')[];
+  choices: ('hoppy' | 'surya' | 'coco' | 'ollie' | 'rexy' | 'pip')[];
+  correctAnswer: 'hoppy' | 'surya' | 'coco' | 'ollie' | 'rexy' | 'pip';
+};
+
+export const VISUAL_LOGIC_PUZZLES: readonly VisualLogicPuzzle[] = [
+  {
+    id: 'vl-odd-1',
+    skillId: 'logic-odd-hoppy-surya',
+    kind: 'odd-one-out',
+    prompt: 'Which friend is different?',
+    hint: 'Three friends are green frogs. One is a sunny lion!',
+    items: ['hoppy', 'surya', 'hoppy', 'hoppy'],
+    choices: ['hoppy', 'surya', 'hoppy', 'hoppy'],
+    correctAnswer: 'surya',
+  },
+  {
+    id: 'vl-odd-2',
+    skillId: 'logic-odd-coco-ollie',
+    kind: 'odd-one-out',
+    prompt: 'Tap the one that does not match!',
+    hint: 'Look for the purple owl among the bunnies!',
+    items: ['coco', 'coco', 'ollie', 'coco'],
+    choices: ['coco', 'coco', 'ollie', 'coco'],
+    correctAnswer: 'ollie',
+  },
+  {
+    id: 'vl-odd-3',
+    skillId: 'logic-odd-rexy-pip',
+    kind: 'odd-one-out',
+    prompt: 'Find the buddy who stands out!',
+    hint: 'Count the dinosaurs and spot the tiny penguin!',
+    items: ['rexy', 'rexy', 'rexy', 'pip'],
+    choices: ['rexy', 'rexy', 'rexy', 'pip'],
+    correctAnswer: 'pip',
+  },
+  {
+    id: 'vl-pat-1',
+    skillId: 'logic-pattern-hs',
+    kind: 'pattern',
+    prompt: 'Who comes next in the pattern?',
+    hint: 'Say it out loud: Frog, Lion, Frog, ...?',
+    items: ['hoppy', 'surya', 'hoppy'],
+    choices: ['surya', 'coco', 'pip'],
+    correctAnswer: 'surya',
+  },
+  {
+    id: 'vl-pat-2',
+    skillId: 'logic-pattern-cp',
+    kind: 'pattern',
+    prompt: 'Complete the buddy pattern!',
+    hint: 'Bunny, Penguin, Bunny, ...?',
+    items: ['coco', 'pip', 'coco'],
+    choices: ['rexy', 'pip', 'ollie'],
+    correctAnswer: 'pip',
+  },
+  {
+    id: 'vl-pat-3',
+    skillId: 'logic-pattern-or',
+    kind: 'pattern',
+    prompt: 'What comes after the owl?',
+    hint: 'Owl, Dino, Owl, ...?',
+    items: ['ollie', 'rexy', 'ollie'],
+    choices: ['hoppy', 'surya', 'rexy'],
+    correctAnswer: 'rexy',
+  },
+];
+
+export type JigsawScene = {
+  id: string;
+  skillId: string;
+  title: string;
+  imageKey: 'jiggyTreehouse' | 'jiggyStorybookJungle';
+};
+
+export const JIGSAW_SCENES: readonly JigsawScene[] = [
+  {
+    id: 'treehouse',
+    skillId: 'jigsaw-treehouse',
+    title: 'Treehouse',
+    imageKey: 'jiggyTreehouse',
+  },
+  {
+    id: 'jungle',
+    skillId: 'jigsaw-jungle',
+    title: 'Sunny Jungle',
+    imageKey: 'jiggyStorybookJungle',
+  },
+];
+
+export type ShadowMatchItem = {
+  id: 'barnaby' | 'mochi' | 'hoppy';
+  label: string;
+  knLabel: string;
+  shapeClue: string;
+  icon: AppIconName;
+};
+
+export const SHADOW_MATCH_ITEMS: readonly ShadowMatchItem[] = [
+  { id: 'barnaby', label: 'Barnaby Bear', knLabel: 'ಬಾರ್ನಬಿ ಕರಡಿ', shapeClue: 'Round ears & cozy paws', icon: 'pets' },
+  { id: 'mochi', label: 'Mochi Panda', knLabel: 'ಮೋಚಿ ಪಾಂಡಾ', shapeClue: 'Explorer scarf & round cheeks', icon: 'calm' },
+  { id: 'hoppy', label: 'Hoppy Frog', knLabel: 'ಹಾಪ್ಪಿ ಕಪ್ಪೆ', shapeClue: 'Big hoppy feet by the pond', icon: 'water' },
+];
+
+export type WordFlashcardSpec = {
+  id: string;
+  skillId: string;
+  imageKey: 'animalBear' | 'animalFrog' | 'animalDuck';
+  en: { word: string; letters: string[]; tray: string[]; hint: string };
+  kn: { word: string; letters: string[]; tray: string[]; hint: string };
+};
+
+export const WORD_FLASHCARD_PUZZLES: readonly WordFlashcardSpec[] = [
+  {
+    id: 'bear',
+    skillId: 'spell-bear',
+    imageKey: 'animalBear',
+    en: {
+      word: 'BEAR',
+      letters: ['B', 'E', 'A', 'R'],
+      tray: ['A', 'R', 'B', 'E'],
+      hint: 'Sound it out: Buh - Eh - A - Rrr!',
+    },
+    kn: {
+      word: 'ಕರಡಿ',
+      letters: ['ಕ', 'ರ', 'ಡಿ'],
+      tray: ['ಡಿ', 'ಕ', 'ರ'],
+      hint: 'ಕರಡಿ (Karadi): ಕ - ರ - ಡಿ!',
+    },
+  },
+  {
+    id: 'frog',
+    skillId: 'spell-frog',
+    imageKey: 'animalFrog',
+    en: {
+      word: 'FROG',
+      letters: ['F', 'R', 'O', 'G'],
+      tray: ['O', 'F', 'G', 'R'],
+      hint: 'Ribbit! Fff - Rrr - Oh - Guh!',
+    },
+    kn: {
+      word: 'ಕಪ್ಪೆ',
+      letters: ['ಕ', 'ಪ್ಪೆ'],
+      tray: ['ಪ್ಪೆ', 'ಕ'],
+      hint: 'ಕಪ್ಪೆ (Kappe): ಕ - ಪ್ಪೆ!',
+    },
+  },
+  {
+    id: 'duck',
+    skillId: 'spell-duck',
+    imageKey: 'animalDuck',
+    en: {
+      word: 'DUCK',
+      letters: ['D', 'U', 'C', 'K'],
+      tray: ['C', 'D', 'K', 'U'],
+      hint: 'Quack! Duh - Uh - C - Kuh!',
+    },
+    kn: {
+      word: 'ಬಾತು',
+      letters: ['ಬಾ', 'ತು'],
+      tray: ['ತು', 'ಬಾ'],
+      hint: 'ಬಾತು (Baatu): ಬಾ - ತು!',
     },
   },
 ];
@@ -878,8 +1547,8 @@ export const BILINGUAL_DECK: BilingualFlashcard[] = [
     id: 'apple',
     english: 'Apple',
     icon: 'berry',
-    tint: '#FFE4DE',
-    accent: '#9A3412',
+    tint: palette.playSoft,
+    accent: palette.playTextOnLight,
     useApplePhoto: true,
     words: {
       en: { word: 'Apple', phonetic: 'AP-ul' },
@@ -894,8 +1563,8 @@ export const BILINGUAL_DECK: BilingualFlashcard[] = [
     id: 'sun',
     english: 'Sun',
     icon: 'sun',
-    tint: '#FFF3BF',
-    accent: '#854D0E',
+    tint: palette.primarySoft,
+    accent: palette.primaryTextOnLight,
     words: {
       en: { word: 'Sun', phonetic: 'SUN' },
       hi: { word: 'सूरज', phonetic: 'Sooraj' },
@@ -909,8 +1578,8 @@ export const BILINGUAL_DECK: BilingualFlashcard[] = [
     id: 'star',
     english: 'Star',
     icon: 'star',
-    tint: '#F3E8FF',
-    accent: '#4C1D95',
+    tint: palette.magicSoft,
+    accent: palette.magicSoftText,
     words: {
       en: { word: 'Star', phonetic: 'STAHR' },
       hi: { word: 'तारा', phonetic: 'Taara' },
@@ -924,8 +1593,8 @@ export const BILINGUAL_DECK: BilingualFlashcard[] = [
     id: 'water',
     english: 'Water',
     icon: 'water',
-    tint: '#E0F2FE',
-    accent: '#0C4A6E',
+    tint: palette.skySoft,
+    accent: palette.skySoftText,
     words: {
       en: { word: 'Water', phonetic: 'WAH-ter' },
       hi: { word: 'पानी', phonetic: 'Paani' },
@@ -939,8 +1608,8 @@ export const BILINGUAL_DECK: BilingualFlashcard[] = [
     id: 'book',
     english: 'Book',
     icon: 'book',
-    tint: '#DCFCE7',
-    accent: '#14532D',
+    tint: palette.successSoft,
+    accent: palette.successSoftText,
     words: {
       en: { word: 'Book', phonetic: 'BOOK' },
       hi: { word: 'किताब', phonetic: 'Kitaab' },

@@ -5,7 +5,11 @@ export type MasteryDomain =
   | 'patterns'
   | 'addition'
   | 'phonics'
-  | 'tracing';
+  | 'tracing'
+  | 'visual-logic'
+  | 'jigsaw'
+  | 'flashcard'
+  | 'spelling';
 
 export type QualityGrade = 0 | 1 | 2 | 3 | 4 | 5;
 
