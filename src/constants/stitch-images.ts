@@ -16,6 +16,17 @@ export const STITCH_IMAGES = {
   animalBear: require('../../assets/images/stitch/animal_bear.jpg'),
   animalDuck: require('../../assets/images/stitch/animal_duck.jpg'),
   animalFrog: require('../../assets/images/stitch/animal_frog.jpg'),
+  stickerJiggy: require('../../assets/images/stitch/sticker_jiggy_3d.jpg'),
+  stickerBarnaby: require('../../assets/images/stitch/sticker_barnaby_3d.jpg'),
+  stickerMochi: require('../../assets/images/stitch/sticker_mochi_3d.jpg'),
+  stickerSurya: require('../../assets/images/stitch/sticker_surya_3d.jpg'),
+  stickerHoppy: require('../../assets/images/stitch/sticker_hoppy_3d.jpg'),
+  stickerGaju: require('../../assets/images/stitch/sticker_gaju_3d.jpg'),
+  stickerRexy: require('../../assets/images/stitch/sticker_rexy_3d.jpg'),
+  stickerCoco: require('../../assets/images/stitch/sticker_coco_3d.jpg'),
+  stickerOllie: require('../../assets/images/stitch/sticker_ollie_3d.jpg'),
+  stickerPip: require('../../assets/images/stitch/sticker_pip_3d.jpg'),
+  splashBadge: require('../../assets/images/splash-icon.png'),
 } as const;
 
 export type StitchImageKey = keyof typeof STITCH_IMAGES;
