@@ -87,6 +87,11 @@ export type ChildProgress = {
   completedSteps: number[];
   claimedSafeZones: number[];
   lastHoppedStep: number;
+  // Animal Compassion & per-character star progress (backward-compatible)
+  starsByCharacter: Partial<Record<BuddyId, number>>;
+  compassionCompleted: string[];
+  careMomentsByCharacter: Partial<Record<BuddyId, number>>;
+  lessonsCompletedCount: number;
 };
 
 export type ConsentFlags = {
@@ -135,6 +140,10 @@ export function createDefaultChildProgress(
     completedSteps: [],
     claimedSafeZones: [],
     lastHoppedStep: 1,
+    starsByCharacter: {},
+    compassionCompleted: [],
+    careMomentsByCharacter: {},
+    lessonsCompletedCount: 0,
   };
 }
 
@@ -176,6 +185,8 @@ export type AppState = {
     starsEarned: number;
     skills: string[];
     title: string;
+    buddyId?: BuddyId;
+    triggerCompassion?: boolean;
   } | null;
 
   // Unbundled opt-in consent flags (ALL default to false)
@@ -232,7 +243,10 @@ export type AppState = {
     skills: string[];
     title: string;
     domain: 'math' | 'phonics' | 'logic' | 'boost';
+    buddyId?: BuddyId;
   }) => void;
+  recordCompassionQuest: (questId: string, buddyId: BuddyId) => void;
+  recordBuddyCare: (buddyId: BuddyId) => void;
   feedJiggy: (
     treatId: TreatId,
     cost: number,
@@ -498,9 +512,15 @@ export const useAppStore = create<AppState>()(
           updateChild(state, (cur) => {
             if (cur.claimedStoryPages.includes(pageId)) return cur;
             const nextXp = cur.xp + stars;
+            const buddyId: BuddyId = cur.selectedWardrobeBuddy ?? 'jiggy';
+            const prevByChar = cur.starsByCharacter ?? {};
             return {
               ...cur,
               stars: cur.stars + stars,
+              starsByCharacter: {
+                ...prevByChar,
+                [buddyId]: (prevByChar[buddyId] ?? 0) + stars,
+              },
               xp: nextXp % 100,
               level: cur.level + Math.floor(nextXp / 100),
               claimedStoryPages: [...cur.claimedStoryPages, pageId],
@@ -510,9 +530,19 @@ export const useAppStore = create<AppState>()(
         return true;
       },
 
-      recordVictory: ({ starsEarned, skills, title, domain }) =>
+      recordVictory: ({ starsEarned, skills, title, domain, buddyId }) =>
         set((s) => {
           const today = getTodayDateKey();
+          const defaultBuddy: BuddyId =
+            domain === 'math'
+              ? 'hoppy'
+              : domain === 'phonics'
+                ? 'coco'
+                : domain === 'logic'
+                  ? 'ollie'
+                  : 'gaju';
+          const resolvedBuddy: BuddyId = buddyId ?? defaultBuddy;
+          let triggerCompassion = false;
           const patch = updateChild(s, (p) => {
             const nextXp = p.xp + Math.max(20, Math.round(starsEarned * 0.8));
             const levelUps = Math.floor(nextXp / 100);
@@ -520,10 +550,18 @@ export const useAppStore = create<AppState>()(
             if (domain === 'math') nextQuestDone['math-jungle'] = true;
             if (domain === 'boost') nextQuestDone['memory-boost'] = true;
             const streak = bumpStreakOnPlay(p, today);
+            const prevByChar = p.starsByCharacter ?? {};
+            const nextLessonsCount = (p.lessonsCompletedCount ?? 0) + 1;
+            triggerCompassion = nextLessonsCount % 3 === 0;
             return {
               ...p,
               ...streak,
               stars: p.stars + starsEarned,
+              starsByCharacter: {
+                ...prevByChar,
+                [resolvedBuddy]: (prevByChar[resolvedBuddy] ?? 0) + starsEarned,
+              },
+              lessonsCompletedCount: nextLessonsCount,
               xp: nextXp % 100,
               level: p.level + levelUps,
               sessionMathFacts:
@@ -539,9 +577,54 @@ export const useAppStore = create<AppState>()(
           });
           return {
             ...patch,
-            lastVictory: { starsEarned, skills, title },
+            lastVictory: {
+              starsEarned,
+              skills,
+              title,
+              buddyId: resolvedBuddy,
+              triggerCompassion,
+            },
           };
         }),
+
+      recordCompassionQuest: (questId, buddyId) =>
+        set((s) =>
+          updateChild(s, (cur) => {
+            const prevCompleted = Array.isArray(cur.compassionCompleted)
+              ? cur.compassionCompleted
+              : [];
+            const alreadyDone = prevCompleted.includes(questId);
+            const prevByChar = cur.starsByCharacter ?? {};
+            return {
+              ...cur,
+              stars: alreadyDone ? cur.stars : cur.stars + 5,
+              starsByCharacter: alreadyDone
+                ? prevByChar
+                : {
+                    ...prevByChar,
+                    [buddyId]: (prevByChar[buddyId] ?? 0) + 5,
+                  },
+              compassionCompleted: alreadyDone
+                ? prevCompleted
+                : [...prevCompleted, questId],
+            };
+          }),
+        ),
+
+      recordBuddyCare: (buddyId) =>
+        set((s) =>
+          updateChild(s, (cur) => {
+            const prevCare = cur.careMomentsByCharacter ?? {};
+            return {
+              ...cur,
+              petHappiness: Math.min(100, cur.petHappiness + 5),
+              careMomentsByCharacter: {
+                ...prevCare,
+                [buddyId]: (prevCare[buddyId] ?? 0) + 1,
+              },
+            };
+          }),
+        ),
 
       feedJiggy: (treatId, cost, happinessBoost, fullnessBoost) => {
         const s = get();
@@ -786,9 +869,15 @@ export const useAppStore = create<AppState>()(
               ? curStickers
               : [...curStickers, stickerName];
             const nextXp = cur.xp + Math.round(rewardStars * 0.6);
+            const buddyId: BuddyId = cur.selectedWardrobeBuddy ?? 'jiggy';
+            const prevByChar = cur.starsByCharacter ?? {};
             return {
               ...cur,
               stars: cur.stars + rewardStars,
+              starsByCharacter: {
+                ...prevByChar,
+                [buddyId]: (prevByChar[buddyId] ?? 0) + rewardStars,
+              },
               xp: nextXp % 100,
               level: cur.level + Math.floor(nextXp / 100),
               claimedSafeZones: [...curClaimed, step],
@@ -836,6 +925,22 @@ export const useAppStore = create<AppState>()(
               typeof entry?.lastHoppedStep === 'number' && Number.isFinite(entry.lastHoppedStep)
                 ? Math.max(1, Math.floor(entry.lastHoppedStep))
                 : 1,
+            starsByCharacter:
+              entry?.starsByCharacter && typeof entry.starsByCharacter === 'object'
+                ? entry.starsByCharacter
+                : {},
+            compassionCompleted: Array.isArray(entry?.compassionCompleted)
+              ? entry.compassionCompleted
+              : [],
+            careMomentsByCharacter:
+              entry?.careMomentsByCharacter && typeof entry.careMomentsByCharacter === 'object'
+                ? entry.careMomentsByCharacter
+                : {},
+            lessonsCompletedCount:
+              typeof entry?.lessonsCompletedCount === 'number' &&
+              Number.isFinite(entry.lessonsCompletedCount)
+                ? Math.max(0, Math.floor(entry.lessonsCompletedCount))
+                : 0,
           };
         }
         return {
