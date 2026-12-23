@@ -59,6 +59,15 @@ export type ThemePalette = {
   disabledSurface: string;
   disabledLip: string;
   disabledText: string;
+  onAccent: string;
+  guideStroke: string;
+  scrim: string;
+  bannerWarmText: string;
+  bannerHighlight: string;
+  specularTop: string;
+  overlayBorderLight: string;
+  overlaySurfaceLight: string;
+  overlaySurfaceDim: string;
 
   // Mascot accent fallbacks
   foxFur: string;
@@ -125,6 +134,15 @@ export const palette: ThemePalette = {
   disabledSurface: '#E2E8F0',
   disabledLip: '#CBD5E1',
   disabledText: '#475569', // >= 5.7:1 on #E2E8F0
+  onAccent: '#FFFFFF',
+  guideStroke: '#94A3B8',
+  scrim: 'rgba(30, 41, 59, 0.55)',
+  bannerWarmText: '#FEF3C7',
+  bannerHighlight: '#FEF08A',
+  specularTop: 'rgba(255,255,255,0.65)',
+  overlayBorderLight: 'rgba(255,255,255,0.45)',
+  overlaySurfaceLight: 'rgba(255,255,255,0.2)',
+  overlaySurfaceDim: 'rgba(30,41,59,0.28)',
 
   foxFur: '#FF8552',
   foxFurDark: '#D95D39',
@@ -190,6 +208,15 @@ export const calmPalette: ThemePalette = {
   disabledSurface: '#DFE5EA',
   disabledLip: '#C5CFD8',
   disabledText: '#4E5C6B',
+  onAccent: '#FFFFFF',
+  guideStroke: '#94A3B8',
+  scrim: 'rgba(30, 41, 59, 0.5)',
+  bannerWarmText: '#F6EECF',
+  bannerHighlight: '#F6EECF',
+  specularTop: 'rgba(255,255,255,0.45)',
+  overlayBorderLight: 'rgba(255,255,255,0.4)',
+  overlaySurfaceLight: 'rgba(255,255,255,0.18)',
+  overlaySurfaceDim: 'rgba(30,41,59,0.24)',
 
   foxFur: '#D48A6A',
   foxFurDark: '#B36C4E',
@@ -241,12 +268,25 @@ export const clay = {
   lipDepth: 6,
   lipDepthSm: 4,
   lipDepthLarge: 6,
+  lipDepthTrail: 8,
   cardShadow: '0 6px 0 rgba(203, 213, 225, 0.7)',
   buttonShadow: '0 6px 14px rgba(30, 41, 59, 0.12)',
   modalShadow: '0 18px 40px rgba(30, 41, 59, 0.24)',
 } as const;
 
+export const pdfPalette = {
+  paperBorder: '#E5DCCD',
+  paperCardSky: '#D8E8F5',
+  paperNoteText: '#334155',
+} as const;
+
 export const typography = {
+  displayLg: {
+    fontFamily: fonts.headline,
+    fontSize: 40,
+    lineHeight: 46,
+    letterSpacing: -0.5,
+  },
   display: {
     fontFamily: fonts.headline,
     fontSize: 32,

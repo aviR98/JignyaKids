@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 
 import { COLOR_SPECS } from '@/engine/puzzleGenerator';
 import { selectMissedSkillsForWorksheet, type MasteryRecord } from '@/engine/srsEngine';
+import { palette, pdfPalette } from '@/theme/tokens';
 
 export type WorksheetOptions = {
   nickname: string;
@@ -57,7 +58,7 @@ function buildWorksheetActivityHtml(record: MasteryRecord, index: number): strin
   } else if (record.domain === 'colors') {
     const m = /^color-match-([a-z]+)$/.exec(record.skillId);
     const spec = COLOR_SPECS.find((c) => c.id === m?.[1]);
-    const hex = spec ? spec.hex : '#FFD000';
+    const hex = spec ? spec.hex : palette.primary;
     practiceArea = `
       <div class="shapes-row">
         <div class="swatch" style="background:${hex};"></div>
@@ -68,15 +69,16 @@ function buildWorksheetActivityHtml(record: MasteryRecord, index: number): strin
     `;
   } else if (record.domain === 'shapes') {
     const shapeKind = /^shape-sort-([a-z]+)$/.exec(record.skillId)?.[1] ?? 'circle';
-    let svg = '<circle cx="24" cy="24" r="18" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="5 4" />';
+    const stroke = palette.text;
+    let svg = `<circle cx="24" cy="24" r="18" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="5 4" />`;
     if (shapeKind === 'square') {
-      svg = '<rect x="7" y="7" width="34" height="34" rx="6" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="5 4" />';
+      svg = `<rect x="7" y="7" width="34" height="34" rx="6" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="5 4" />`;
     } else if (shapeKind === 'triangle') {
-      svg = '<polygon points="24,6 42,40 6,40" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="5 4" />';
+      svg = `<polygon points="24,6 42,40 6,40" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="5 4" />`;
     } else if (shapeKind === 'diamond') {
-      svg = '<polygon points="24,4 42,24 24,44 6,24" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="5 4" />';
+      svg = `<polygon points="24,4 42,24 24,44 6,24" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="5 4" />`;
     } else if (shapeKind === 'star') {
-      svg = '<polygon points="24,4 30,17 44,18 33,28 36,42 24,35 12,42 15,28 4,18 18,17" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="4 3" />';
+      svg = `<polygon points="24,4 30,17 44,18 33,28 36,42 24,35 12,42 15,28 4,18 18,17" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="4 3" />`;
     }
     practiceArea = `
       <div class="shapes-row">
@@ -143,7 +145,7 @@ export function buildWorksheetHtml({
           <div class="shapes-row">
             <div class="shape circle"></div>
             <div class="shape square"></div>
-            <svg width="42" height="42" viewBox="0 0 48 48"><polygon points="24,6 42,40 6,40" fill="none" stroke="#1E293B" stroke-width="3" stroke-dasharray="5 4" /></svg>
+            <svg width="42" height="42" viewBox="0 0 48 48"><polygon points="24,6 42,40 6,40" fill="none" stroke="${palette.text}" stroke-width="3" stroke-dasharray="5 4" /></svg>
             <span class="prompt-note">Trace each shape slowly with a crayon!</span>
           </div>
         </div>
@@ -164,14 +166,14 @@ export function buildWorksheetHtml({
     * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #1E293B;
-      background: #FFF9F0;
+      color: ${palette.text};
+      background: ${palette.canvasWarm};
       margin: 0;
       padding: 16px;
     }
     .sheet {
-      background: #FFFFFF;
-      border: 3px solid #E5DCCD;
+      background: ${palette.surface};
+      border: 3px solid ${pdfPalette.paperBorder};
       border-radius: 24px;
       padding: 20px 24px;
     }
@@ -179,23 +181,23 @@ export function buildWorksheetHtml({
       display: flex;
       justify-content: space-between;
       align-items: center;
-      border-bottom: 2px dashed #FFD000;
+      border-bottom: 2px dashed ${palette.primary};
       padding-bottom: 12px;
       margin-bottom: 16px;
     }
-    .brand { font-size: 24px; font-weight: 800; color: #1E293B; margin: 0; }
-    .subtitle { font-size: 13px; color: #475569; margin: 2px 0 0; }
+    .brand { font-size: 24px; font-weight: 800; color: ${palette.text}; margin: 0; }
+    .subtitle { font-size: 13px; color: ${palette.textMuted}; margin: 2px 0 0; }
     .pill {
-      background: #FFD000;
-      color: #1E293B;
+      background: ${palette.primary};
+      color: ${palette.primaryText};
       font-weight: 800;
       font-size: 12px;
       padding: 6px 12px;
       border-radius: 999px;
     }
     .activity-card {
-      background: #F0F8FF;
-      border: 2px solid #D8E8F5;
+      background: ${palette.canvasSky};
+      border: 2px solid ${pdfPalette.paperCardSky};
       border-radius: 16px;
       padding: 12px 14px;
       margin-bottom: 12px;
@@ -208,27 +210,27 @@ export function buildWorksheetHtml({
       margin-bottom: 4px;
     }
     .badge {
-      background: #8B42D1;
-      color: #FFFFFF;
+      background: ${palette.magic};
+      color: ${palette.magicText};
       font-size: 10px;
       font-weight: 700;
       padding: 3px 8px;
       border-radius: 999px;
       letter-spacing: 0.4px;
     }
-    .review-note { font-size: 10px; color: #475569; }
-    h3 { margin: 4px 0 8px; font-size: 16px; color: #1E293B; }
+    .review-note { font-size: 10px; color: ${palette.textMuted}; }
+    h3 { margin: 4px 0 8px; font-size: 16px; color: ${palette.text}; }
     .trace-box {
-      border: 2px dashed #1B76AD;
+      border: 2px dashed ${palette.sky};
       border-radius: 12px;
-      background: #FFFFFF;
+      background: ${palette.surface};
       padding: 14px;
       text-align: center;
     }
     .guide-text {
       font-size: 26px;
       letter-spacing: 4px;
-      color: #94A3B8;
+      color: ${palette.guideStroke};
       font-weight: 700;
     }
     .shapes-row, .dots-row {
@@ -236,34 +238,34 @@ export function buildWorksheetHtml({
       align-items: center;
       flex-wrap: wrap;
       gap: 12px;
-      background: #FFFFFF;
+      background: ${palette.surface};
       border-radius: 12px;
       padding: 12px 14px;
-      border: 1.5px solid #E5DCCD;
+      border: 1.5px solid ${pdfPalette.paperBorder};
     }
     .dot-group { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .op { font-size: 20px; font-weight: 800; color: #1E293B; }
-    .swatch { width: 34px; height: 34px; border-radius: 999px; border: 2px solid #1E293B; }
-    .shape { width: 34px; height: 34px; border: 2.5px dashed #1E293B; }
+    .op { font-size: 20px; font-weight: 800; color: ${palette.text}; }
+    .swatch { width: 34px; height: 34px; border-radius: 999px; border: 2px solid ${palette.text}; }
+    .shape { width: 34px; height: 34px; border: 2.5px dashed ${palette.text}; }
     .circle { border-radius: 999px; }
     .square { border-radius: 6px; }
     .dot {
       width: 18px; height: 18px; border-radius: 999px;
-      background: #FF6B4A; display: inline-block;
+      background: ${palette.play}; display: inline-block;
     }
-    .dot-sky { background: #1B76AD; }
-    .prompt-note { font-size: 13px; color: #334155; font-weight: 700; margin-left: auto; }
+    .dot-sky { background: ${palette.sky}; }
+    .prompt-note { font-size: 13px; color: ${pdfPalette.paperNoteText}; font-weight: 700; margin-left: auto; }
     .footer {
       margin-top: 14px;
       padding-top: 10px;
-      border-top: 2px dashed #E5DCCD;
+      border-top: 2px dashed ${pdfPalette.paperBorder};
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 11px;
-      color: #475569;
+      color: ${palette.textMuted};
     }
-    .stars { font-size: 18px; color: #854D0E; letter-spacing: 6px; }
+    .stars { font-size: 18px; color: ${palette.primaryTextOnLight}; letter-spacing: 6px; }
   </style>
 </head>
 <body>
